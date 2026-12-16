@@ -5,6 +5,7 @@
 #include <cmath>
 #include <algorithm>
 #include <format>
+#include <atomic>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -240,12 +241,36 @@ std::string Level::name() const {
     return name;
 }
 
-std::string Level::id() const {
-    if (!mem::isReadable(this, offsets::Level_levelId + sizeof(std::string))) return {};
-    const auto& value = mem::member<std::string>(this, offsets::Level_levelId);
-    if (value.empty() || value.size() > 128 || value.capacity() < value.size() ||
+std::string Level::stringAt(std::ptrdiff_t offset) const {
+    if (offset < 0 || !mem::isReadable(this, offset + sizeof(std::string))) return {};
+    const auto& value = mem::member<std::string>(this, offset);
+    if (value.empty() || value.size() > 128 || value.capacity() < value.size() || value.capacity() > 4096 ||
         !mem::isReadable(value.data(), value.size() + 1)) return {};
     return value;
+}
+
+std::string Level::id() const { return stringAt(offsets::Level_levelId); }
+
+// The getter's own code says where the member is (mov rax, [rcx+disp32]; ret), so a game update
+// that moves the member does not need a new constant. Falls back to Level_hitResult.
+const HitResult* Level::hitResult() const {
+    static std::atomic<std::ptrdiff_t> offset{-1};
+    std::ptrdiff_t at = offset.load(std::memory_order_relaxed);
+    if (at < 0) {
+        at = offsets::Level_hitResult;
+        const auto* const* vtable = *reinterpret_cast<const uint8_t* const* const*>(this);
+        const uint8_t* code = mem::isReadable(vtable + offsets::Level_vt_getHitResult, sizeof(void*))
+            ? vtable[offsets::Level_vt_getHitResult] : nullptr;
+        if (mem::isReadable(code, 8) && code[0] == 0x48 && code[1] == 0x8B && code[2] == 0x81 && code[7] == 0xC3) {
+            int32_t disp = 0;
+            std::memcpy(&disp, code + 3, sizeof(disp));
+            if (disp > 0 && disp < 0x4000) at = disp;
+        }
+        if (at != offsets::Level_hitResult) logger::info("Level::getHitResult reads Level+{:#x}", at);
+        offset.store(at, std::memory_order_relaxed);
+    }
+    if (!mem::isReadable(this, at + sizeof(void*))) return nullptr;
+    return mem::member<const HitResult*>(this, at);
 }
 
 Vec4 rotationToQuaternion(float pitch, float yaw) {

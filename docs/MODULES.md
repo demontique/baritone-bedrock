@@ -124,13 +124,94 @@ full. `#storage scan materials` beforehand lets it count what the chest already 
 
 Only natural blocks with a dependable drop are mined: ores, logs and stems, stone (as
 cobblestone), deepslate (cobbled), dirt, sand, gravel, granite/diorite/andesite, terracotta,
-netherrack, basalt, end stone, obsidian and similar. Crafted blocks (planks, glass, bricks, stairs,
-slabs...) are listed as needing crafting and skipped.
+netherrack, basalt, end stone, obsidian and similar.
+
+Crafted blocks (planks, stairs, slabs, stone bricks, glass...) are made after the mining, when a
+crafting table is set: register it (and optionally a furnace) and tell `#gather`:
+
+```
+#storage add table 118 64 -40
+#storage add furnace 116 64 -40
+#gather craft table furnace
+```
+
+Before crafting, the mined materials go into the chest, so a recipe can never eat them. Each
+crafted material is then made by the `#produce` machinery (it mines the raw ingredients, smelts in
+the furnace and crafts at the table) in batches of `gatherCraftBatch` (128), stored in the chest
+the same way. Without a furnace, smelted materials (glass, stone, ingots) cannot be made. A
+material whose recipe is unknown or whose production fails shows "Can't craft" and is skipped.
+`#gather craft off` goes back to listing them only.
+
+Production plans from the recipe descriptions in `%LOCALAPPDATA%\BaritoneBedrock\recipes.txt`;
+without it only a few basics are known (planks, sticks, tools, torches, chests). Import the
+game's own crafting recipes (about 300 outputs) with Python, then reinject or run
+`#recipe load`:
+
+```
+python tools/import_recipes.py "C:\Program Files\WindowsApps\Microsoft.MinecraftUWP_<version>\data\behavior_packs" %LOCALAPPDATA%\BaritoneBedrock\recipes.txt
+```
+
+The importer reads the packed `recipes.brarchive` of every `vanilla*` pack in version order
+(how the game layers them) and maps the old item ids with variant numbers to today's names.
+Stonecutter, smithing and dye-metadata recipes are not imported.
 
 Exclude materials with `#gather exclude oak_log cobblestone` (undo with `#gather include`), or
 untick them on the control panel's **Gather** page: "Read materials" fills the list, "Gather all"
 or "Only missing" starts. `#gather status` shows progress, `#gather stop` (or `#stop`) ends it.
 Tools, armor, food and `gatherKeepThrowaway` throwaway blocks stay in the inventory.
+
+## Auto tool
+
+`manualAutoTool` (on by default) helps when you mine by hand: the moment the game starts
+breaking a block (`GameMode::startDestroyBlock`, whatever the input), it switches to the hotbar
+item that breaks that block fastest (the same choice the bot makes, honouring `useSwordToMine`,
+`itemSaver` and `preferSilkTouch`), and a few ticks after you stop it switches back
+(`manualAutoToolSwitchBack`). Changing slot yourself while mining wins. It stays out of the way
+while a bot process mines. The control panel's **Features** page has switches for it, auto eat
+and the water bucket clutch.
+
+## Water bucket clutch
+
+`autoWaterClutch` (on by default) works all the time, also while you play yourself. When you
+fall `waterClutchMinFall` (5) blocks or more and the landing spot is not water, it selects a
+water bucket from the hotbar, looks straight down, places the water just before you hit the
+ground and picks it back up `waterClutchPickupDelayTicks` (5 ticks = 0.25 s) after you land in it, then
+switches back to the slot you held. It takes the bucket and looks down from the first tick of the fall.
+`waterClutchPickup` off leaves the water where it is. Both are on the panel's Features page
+("Auto pickup", and the pickup time in seconds).
+It needs a water bucket in the hotbar, does nothing in the Nether (water evaporates) or in
+Creative, and leaves falls during the bot's own paths to the path's fall movements.
+`#set autoWaterClutch false` turns it off.
+
+## Dangerous blocks
+
+`renderDangerousBlocks` (on by default) outlines lava, fire and other blocks that hurt or trap you
+within `dangerousBlocksRadius` (16) blocks, through walls (`dangerousBlocksIgnoreDepth`): lava in
+red, fire and campfires in orange, magma, powder snow, cactus, sweet berry bushes, wither roses
+and pointed dripstone in yellow. It rescans twice a second and draws the closest
+`dangerousBlocksRenderLimit` (256). Lava surrounded by lava on all six sides is skipped, so a lake
+shows as its surface and shores.
+
+## Block highlight
+
+`#highlight diamond iron_ore ancient_debris` outlines those block types through walls within
+`highlightBlocksRadius` (48) blocks, without pathing to them. It takes the same names as `#mine`
+(`diamond` also means deepslate diamond ore, `stone[stone_type=granite]` picks a state). Ores
+are drawn in the colour of their drop (diamond cyan, gold yellow, redstone red...), other blocks
+get a colour each. The closest `highlightBlocksRenderLimit` (512) are drawn and the scan runs off
+the game thread twice a second. `#highlight remove <block>`, `#highlight clear`, or the
+Highlight box on the panel's Features page.
+
+## Block name on the HUD
+
+`lookingAtHud` (on by default) shows the name of the block under the crosshair, such as
+"Block: Deepslate Iron Ore", in a line directly above the game's "Position" coordinates, in the
+game's own font (`Mojangles.ttf` from the game's install) with the same shadow and background.
+It is a click-through overlay window that follows the game window and only shows while you are in
+game: it hides when Minecraft loses focus or a menu, the inventory or the chat frees the mouse.
+The scale follows the window height (1440p = 3, 1080p = 2); `lookingAtHudScale`, `lookingAtHudX`
+and `lookingAtHudY` move or resize it if your GUI scale differs. It cannot draw over exclusive
+fullscreen. Both are on the panel's Features page.
 
 ## Eating
 

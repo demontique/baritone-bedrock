@@ -13,6 +13,8 @@
 #include "baritone/Settings.h"
 #include "baritone/utils/RayTrace.h"
 #include "baritone/world/BlockStateInterface.h"
+#include "baritone/utils/DangerousBlocks.h"
+#include "memory/Memory.h"
 #include "command/Commands.h"
 #include "core/Chat.h"
 #include "core/Notify.h"
@@ -22,6 +24,7 @@
 #include "core/Paths.h"
 #include "core/Watchdog.h"
 #include "hooks/GameHooks.h"
+#include "platform/HudOverlay.h"
 #include "platform/PathRenderer.h"
 #include "platform/WorldTracker.h"
 #include "sdk/Game.h"
@@ -47,7 +50,13 @@ bool Bot::start() {
     if (loaded > 0) logger::info("{} settings loaded from settings.txt", loaded);
     const auto recipeFile = paths::dataDir() / "recipes.txt";
     if (std::filesystem::exists(recipeFile)) {
-        try { recipeBook_.load(recipeFile); }
+        try {
+            recipeBook_.load(recipeFile);
+            // an imported catalogue may lack the basics production relies on (newer woods...)
+            for (const auto& [id, recipe] : baritone::RecipeBook::vanillaBasics().recipes())
+                if (!recipeBook_.recipes().contains(id)) recipeBook_.set(recipe);
+            logger::info("{} recipe descriptions loaded from recipes.txt", recipeBook_.recipes().size());
+        }
         catch (const std::exception& error) { chat::error(std::string("Recipe descriptions were not loaded: ") + error.what()); }
     }
     const auto loadoutFile = paths::dataDir() / "loadouts.txt";
@@ -79,7 +88,9 @@ void Bot::stop() {
     taskWriter_.wait();
     schematicLoad_.wait();
     updateFocusOverride(false);
+    if (highlightJob_.valid()) highlightJob_.wait();
     platform::PathRenderer::get().shutdown();
+    platform::HudOverlay::get().shutdown();
     if (baritone_) baritone_->shutdown();
 }
 
@@ -413,6 +424,18 @@ void Bot::onTick(void* level) {
         worldName_ = nativeLevel->name();
         if (worldName_.empty()) worldName_ = "world";
         worldKey_ = paths::worldKey(nativeLevel->id());
+        // The id's offset in Level moves between game versions: look for the std::string that names
+        // a local save (paths::worldKey checks the folder exists, so a wrong string never matches)
+        for (std::ptrdiff_t offset = 0x100; worldKey_.starts_with("session-") && offset < 0x600; offset += 8) {
+            const std::string candidate = nativeLevel->stringAt(offset);
+            if (candidate.size() < 4 || candidate.size() > 64 || candidate == worldName_) continue;
+            const std::string key = paths::worldKey(candidate);
+            if (key.starts_with("session-")) continue;
+            worldKey_ = key;
+            logger::info("World id found at Level+{:#x} (Offsets.h Level_levelId is {:#x})", offset, offsets::Level_levelId);
+            if (worldName_ == "world")
+                if (auto saved = paths::worldSaveName(candidate); !saved.empty()) worldName_ = saved;
+        }
         if (worldKey_.starts_with("session-"))
             chat::info("This world has no verified local save ID. Its Baritone data is isolated for this visit.");
         auto dir = paths::dataDir() / "waypoints";
@@ -495,7 +518,7 @@ void Bot::onTick(void* level) {
             for (const auto& [item, count] : result.items) total += count;
             chat::info(std::format("Schematic materials: {} items of {} kinds", total, result.items.size()));
             try {
-                if (gatherRun_) baritone_->gather().start(result.items, gatherChests_);
+                if (gatherRun_) baritone_->gather().start(result.items, gatherChests_, &recipeBook_);
                 else {
                     baritone_->gather().plan(result.items, gatherChests_);
                     chat::info("Material list ready: exclude materials with #gather exclude <item> (or untick them in the control panel), then #gather <chest>");
@@ -570,9 +593,20 @@ void Bot::onTick(void* level) {
             baritone::Settings::get().allowBreak ? "true" : "false", baritone::Settings::get().allowPlace ? "true" : "false");
         status += "world_key=" + worldKey_ + "\n";
         {
+            const auto& s = baritone::Settings::get();
+            status += std::format("manualAutoTool={}\nmanualAutoToolSwitchBack={}\nautoEat={}\nautoEatBelow={}\nautoWaterClutch={}\nwaterClutchMinFall={}\n",
+                s.manualAutoTool, s.manualAutoToolSwitchBack, s.autoEat, s.autoEatBelow, s.autoWaterClutch, s.waterClutchMinFall);
+            status += std::format("waterClutchPickup={}\nwaterClutchPickupDelayTicks={}\n", s.waterClutchPickup, s.waterClutchPickupDelayTicks);
+            status += std::format("renderDangerousBlocks={}\nlookingAtHud={}\nlooking_at={}\n", s.renderDangerousBlocks, s.lookingAtHud, lookingAt_);
+            std::string highlight;
+            for (const auto& name : s.highlightBlocks) highlight += (highlight.empty() ? "" : ",") + name;
+            status += std::format("highlightBlocks={}\nhighlighted_count={}\n", highlight, highlighted_.size());
+        }
+        {
             const auto& gather = baritone_->gather();
             auto join = [](const auto& list) { std::string out; for (const auto& s : list) out += (out.empty() ? "" : ",") + s; return out; };
             status += "gather_exclude=" + join(baritone::Settings::get().gatherExclude) + "\n";
+            status += "gatherCraftTable=" + baritone::Settings::get().gatherCraftTable + "\ngatherCraftFurnace=" + baritone::Settings::get().gatherCraftFurnace + "\n";
             if (gatherPending_) status += "gather_state=Reading schematic\n";
             else if (!gather.materials().empty()) {
                 auto materials = gather.statusMaterials();
@@ -589,7 +623,8 @@ void Bot::onTick(void* level) {
         devpipe::setStatus(std::move(status));
         if(ticks_%40==0)updateMap();
     }
-    tickCrosshairTool();
+    tickManualTool();
+    gamehooks::installDestroyHooks(player->gameMode());
     const baritone::MovementState& out = baritone_->controls();
     applyOutput(out, !clickSelection_.active() && (out.inputs.any() || out.target.rotation.has_value()));
 
@@ -622,6 +657,38 @@ void Bot::onTick(void* level) {
             frame.targeted = std::move(targets);
         }
     }
+    // ours: renderDangerousBlocks, rescanned twice a second
+    if (!baritone::Settings::get().renderDangerousBlocks) dangers_.clear();
+    else if (ticks_ % 10 == 0) {
+        if (auto snap = tracker.snapshot()) {
+            baritone::BlockStateInterface bsi(snap);
+            const auto& s = baritone::Settings::get();
+            dangers_ = baritone::scanDangerousBlocks(bsi, baritone_->playerFeet(), std::clamp(s.dangerousBlocksRadius, 4, 32),
+                                                     static_cast<std::size_t>(std::clamp(s.dangerousBlocksRenderLimit, 0, 1024)));
+        }
+    }
+    frame.dangers = dangers_;
+    // ours: highlightBlocks, scanned off the game thread twice a second
+    {
+        const auto& s = baritone::Settings::get();
+        if (highlightJob_.valid() && highlightJob_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            try { highlighted_ = highlightJob_.get(); }
+            catch (const std::exception& e) { logger::warn("highlightBlocks scan failed: {}", e.what()); }
+        }
+        if (s.highlightBlocks.empty()) highlighted_.clear();
+        else if (!highlightJob_.valid() && ticks_ % 10 == 0) {
+            if (auto snap = tracker.snapshot()) {
+                highlightJob_ = std::async(std::launch::async,
+                    [snap, names = s.highlightBlocks, center = baritone_->playerFeet(),
+                     radius = std::clamp(s.highlightBlocksRadius, 4, 128),
+                     limit = static_cast<std::size_t>(std::clamp(s.highlightBlocksRenderLimit, 0, 2048))] {
+                        return baritone::findHighlightedBlocks(*snap, names, center, radius, limit);
+                    });
+            }
+        }
+        frame.highlighted = highlighted_;
+    }
+    updateLookingAt();
     frame.player = player_.position();
     frame.goal = pathing.goal();
     frame.breaking = player_.breakingPos();
@@ -654,6 +721,28 @@ void Bot::onTick(void* level) {
     frame.elytraRaytraces = baritone_->elytra().raytraces();
     frame.elytraHitboxSamples = baritone_->elytra().hitboxSamples();
     platform::PathRenderer::get().update(std::move(frame));
+}
+
+// ours: lookingAtHud, the name of the block under the crosshair above the game's coordinates
+void Bot::updateLookingAt() {
+    std::wstring line;
+    if (baritone::Settings::get().lookingAtHud && !player_.containerOpen()) {
+        sdk::Level* level = player_.level();
+        const sdk::HitResult* hit = level ? level->hitResult() : nullptr;
+        if (mem::isReadable(hit, sizeof(sdk::HitResult)) && hit->type == 0) {
+            if (auto snap = platform::WorldTracker::get().snapshot()) {
+                baritone::BlockStateInterface bsi(snap);
+                const auto& props = bsi.props(hit->block.x, hit->block.y, hit->block.z);
+                const std::string name = baritone::prettyBlockName(props.name);
+                if (props.type != baritone::BlockType::Air && !name.empty()) {
+                    lookingAt_ = name;
+                    line = L"Block: " + std::wstring(name.begin(), name.end());
+                }
+            }
+        }
+    }
+    if (line.empty()) lookingAt_.clear();
+    platform::HudOverlay::get().setText(std::move(line));
 }
 
 // Baritone's MemoryBehavior.onPlayerDeath: a "death" waypoint where the player died.
@@ -711,51 +800,56 @@ void Bot::onSleep(sdk::LocalPlayer& player) {
     chat::info(std::format("Bed at {} {} {}: 'bed' waypoint saved", bed.x, bed.y, bed.z));
 }
 
-// #set autoToolCrosshair: while the player mines by hand, hold the hotbar item that breaks the
-// block under the crosshair fastest. Same choice as the bot's own mining (bestSlotFor: honours
-// useSwordToMine, itemSaver and preferSilkTouch). The bot's processes manage tools themselves.
-void Bot::tickCrosshairTool() {
+// #set manualAutoTool: when the player starts breaking a block by hand, hold the hotbar item
+// that breaks it fastest. Driven by the game's own GameMode::startDestroyBlock (hooked in
+// GameHooks), so it reacts exactly when mining starts, whatever the input device. Same choice
+// as the bot's own mining (bestSlotFor: useSwordToMine, itemSaver, preferSilkTouch).
+void Bot::onStartDestroyBlock(const baritone::BlockPos& pos) {
     const baritone::Settings& s = baritone::Settings::get();
-    auto& state = crosshairTool_;
-    if (!s.autoToolCrosshair || testAction_ || baritone_->control().mostRecentInControl() || player_.isCreative()) {
-        state = {};
-        return;
-    }
-    const bool attacking = gamehooks::attackHeld() && gameWindowInForeground();
-    if (!attacking && !s.autoToolCrosshairOnLook) {
-        // stopped mining: back to what was held, unless the player changed slot meanwhile
-        if (state.active && state.previousSlot && s.autoToolCrosshairSwitchBack &&
-            !state.userOverride && player_.selectedSlot() == state.selectedSlot)
-            player_.selectSlot(*state.previousSlot);
-        state = {};
-        return;
-    }
-    if (state.active && player_.selectedSlot() != state.selectedSlot) {
-        state.userOverride = true;  // scrolled or pressed a number key: leave the choice alone
-        state.selectedSlot = player_.selectedSlot();
-    }
-    sdk::Level* level = player_.level();
-    const sdk::HitResult* hit = level ? level->hitResult() : nullptr;
-    if (!mem::isReadable(hit, sizeof(sdk::HitResult)) || hit->type != 0) return;  // air or an entity
-    const baritone::BlockPos pos{hit->block.x, hit->block.y, hit->block.z};
-    if (state.active && state.target == pos) return;
-    // While attack is held the player's own pick lasts until release; looking-only mode
-    // (autoToolCrosshairOnLook) takes over again on the next block.
-    if (state.userOverride && attacking) return;
-    state.userOverride = false;
+    auto& state = manualTool_;
+    auto note = [&](const std::string& why) {
+        if (why != state.lastNote) logger::debug("manualAutoTool: {}", why);
+        state.lastNote = why;
+    };
+    if (!s.manualAutoTool || !player_.valid()) return;
+    // the bot's own breaking goes through the same call: its processes pick tools themselves
+    if (testAction_ || baritone_->control().mostRecentInControl() || player_.breakingPos() == pos) return;
+    if (player_.isCreative()) { note("creative mode"); return; }
+    state.lastBreakTick = ticks_;
+    if (state.active && player_.selectedSlot() != state.selectedSlot) state.userOverride = true;
+    if (state.userOverride) { note("slot changed by hand; leaving it until mining stops"); return; }
     auto& tracker = platform::WorldTracker::get();
     tracker.refreshAround(pos, 0);
-    baritone::BlockStateInterface bsi(tracker.snapshot());
+    const auto snapshot = tracker.snapshot();
+    if (!snapshot) { note("world not tracked yet"); return; }
+    baritone::BlockStateInterface bsi(snapshot);
     const baritone::BlockProps& props = bsi.props(pos.x, pos.y, pos.z);
-    if (props.type == baritone::BlockType::Air) return;
+    if (props.type == baritone::BlockType::Air) { note(std::format("block at {} {} {} reads as air", pos.x, pos.y, pos.z)); return; }
     const int slot = baritone_->inventory().bestSlotFor(props, s.preferSilkTouch);
     if (!state.active) {
         state.active = true;
         state.previousSlot = player_.selectedSlot();
     }
-    state.target = pos;
-    if (slot >= 0 && slot <= 8 && slot != player_.selectedSlot()) player_.selectSlot(slot);
+    if (slot >= 0 && slot <= 8 && slot != player_.selectedSlot()) {
+        player_.selectSlot(slot);
+        note(std::format("{} -> hotbar slot {} ({})", props.name, slot + 1, player_.hotbar(slot).name));
+    } else {
+        note(std::format("{}: slot {} is already the best", props.name, player_.selectedSlot() + 1));
+    }
     state.selectedSlot = player_.selectedSlot();
+}
+
+void Bot::tickManualTool() {
+    auto& state = manualTool_;
+    if (!state.active) return;
+    if (!state.userOverride && player_.selectedSlot() != state.selectedSlot) state.userOverride = true;
+    if (ticks_ - state.lastBreakTick < 6) return;  // the game breaks blocks every tick while mining
+    // stopped mining: back to what was held, unless the player changed slot meanwhile
+    if (baritone::Settings::get().manualAutoToolSwitchBack && state.previousSlot && !state.userOverride && player_.valid())
+        player_.selectSlot(*state.previousSlot);
+    const auto keep = state.lastNote;
+    state = {};
+    state.lastNote = keep;
 }
 
 void Bot::startTestAction(TestAction::Kind kind, const baritone::BlockPos& pos) {

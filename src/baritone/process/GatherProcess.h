@@ -7,6 +7,7 @@
 
 #include "baritone/api/PlayerContext.h"
 #include "baritone/process/Process.h"
+#include "baritone/production/RecipePlanner.h"
 
 namespace baritone {
 
@@ -14,10 +15,12 @@ namespace baritone {
 // Coordinates existing processes: MineProcess gathers one material at a time, and when the
 // inventory is (nearly) full StorageProcess deposits the materials in the chest, then
 // mining continues where it left off. Materials that cannot be mined directly (planks,
-// glass, bricks...) are listed as needing crafting and skipped.
+// glass, bricks...) are made afterwards by SupplyProductionProcess (#produce: it mines the
+// ingredients, smelts and crafts) at the gatherCraftTable / gatherCraftFurnace, in batches that
+// are stored like mined materials. Without a crafting table they are only listed.
 class GatherProcess : public Process {
 public:
-    enum class State { Pending, Gathering, Done, Excluded, Unsupported, NotFound };
+    enum class State { Pending, Gathering, Done, Excluded, Unsupported, NotFound, Crafting, CraftFailed };
     struct Material {
         std::string item;                 // "minecraft:cobblestone"
         uint64_t required = 0;
@@ -28,7 +31,9 @@ public:
 
     using Process::Process;
     // chests: registered storage names, used in order (the next one when one is full).
-    void start(const std::map<std::string, uint64_t>& requirements, std::vector<std::string> chests);
+    // recipes: crafting is enabled when given and gatherCraftTable names a registered table.
+    void start(const std::map<std::string, uint64_t>& requirements, std::vector<std::string> chests,
+               const RecipeBook* recipes = nullptr);
     // Lists the materials (for the panel's checklist) without starting.
     void plan(const std::map<std::string, uint64_t>& requirements, std::vector<std::string> chests);
     void stop(const std::string& reason);
@@ -57,14 +62,16 @@ public:
     static const char* stateName(State state);
 
 private:
-    enum class Phase { Gather, Deposit, Return };
+    enum class Phase { Gather, Deposit, Return, Craft };
     struct Transfer { std::string item; int count = 0; };
     int freeSlots() const;
     bool isThrowaway(const std::string& item) const;
     bool keep(const HotbarStack& stack) const;
     std::vector<Transfer> materialDeposits() const;
     std::vector<Transfer> otherDeposits() const;
-    std::optional<PathingCommand> beginDeposit(bool finishing);
+    std::optional<PathingCommand> beginDeposit(bool finishing, const std::string& reason = {});
+    std::optional<PathingCommand> startNextCraft();
+    std::optional<PathingCommand> tickCraft();
     std::optional<PathingCommand> nextTransfer();
     std::optional<PathingCommand> startNextMaterial();
     std::optional<PathingCommand> finish();
@@ -83,6 +90,11 @@ private:
     uint64_t progressMark_ = 0;
     int ticks_ = 0, lastProgressTick_ = 0;
     BlockPos returnTo_{};
+    // crafting (gatherCraftTable)
+    std::optional<RecipeBook> recipes_;
+    std::optional<BlockPos> table_, furnace_;
+    std::optional<std::size_t> crafting_;
+    bool craftStored_ = false;  // mined materials stored before this batch, so it cannot use them
 };
 
 }  // namespace baritone

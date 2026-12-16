@@ -293,7 +293,9 @@ class Level {
 public:
     // Every actor loaded on the client.
     std::vector<Actor*> actors() const;
-    const HitResult* hitResult() const { return mem::member<const HitResult*>(this, offsets::Level_hitResult); }
+    const HitResult* hitResult() const;
+    // A std::string member at `offset`, empty when it does not look like a short identifier.
+    std::string stringAt(std::ptrdiff_t offset) const;
     // Name of the world (empty if unreadable).
     std::string name() const;
     std::string id() const;

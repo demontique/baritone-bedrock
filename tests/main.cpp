@@ -15,6 +15,8 @@
 #include "baritone/production/RecipePlanner.h"
 
 #include "TestWorld.h"
+#include "baritone/utils/DangerousBlocks.h"
+#include "baritone/utils/BlockHighlight.h"
 #include "TestPlayer.h"
 #include "SimPlayer.h"
 #include "baritone/Settings.h"
@@ -2698,6 +2700,139 @@ TEST(auto_eat_ignores_food_outside_the_hotbar) {
     CHECK(!bot.survival().isActive());
 }
 
+TEST(water_clutch_places_before_impact_and_picks_the_water_back_up) {
+    SettingsGuard settings;
+    TestWorld world(1); world.floor(0, Blocks::get().stone);
+    test::TestPlayer player; player.selected = 4;
+    player.inventory[2].name = "minecraft:water_bucket"; player.inventory[2].count = 1;
+    Baritone bot(player, [](const std::string&, bool) {}); bot.tick(world.snapshot());
+    auto& clutch = bot.fallClutch();
+    player.feet = {0.5, 20, 0.5}; player.grounded = true;
+    CHECK(!clutch.isActive());            // standing at y 20: the fall starts here
+    player.grounded = false; player.motion = {0, -0.5, 0}; player.feet.y = 19.5;
+    CHECK(clutch.isActive() && clutch.phase() == FallClutchProcess::Phase::Falling);
+    clutch.onTick(false, true);
+    CHECK(player.selected == 2 && bot.controls().target.rotation && bot.controls().target.rotation->pitch == 90.f);
+    player.facing.pitch = 90;
+    player.feet.y = 12; clutch.onTick(false, true);
+    CHECK(player.targetedUses == 0);      // ground still out of reach
+    player.feet.y = 5; clutch.onTick(false, true);
+    CHECK(player.targetedUses > 0);       // armed within reach
+    player.inventory[2].name = "minecraft:bucket";  // the game placed the water
+    clutch.onTick(false, true);
+    CHECK(clutch.phase() == FallClutchProcess::Phase::Placed);
+    player.feet.y = 1.2; player.inWater = true;
+    bot.controls() = {};
+    clutch.onTick(false, true);
+    CHECK(clutch.phase() == FallClutchProcess::Phase::PickUp && !bot.controls().input(Input::ClickRight));
+    for (int i = 1; i < Settings::get().waterClutchPickupDelayTicks; ++i) {  // 0.25 s in the water first
+        bot.controls() = {}; clutch.onTick(false, true);
+        CHECK(!bot.controls().input(Input::ClickRight));
+    }
+    bot.controls() = {}; clutch.onTick(false, true);
+    CHECK(bot.controls().input(Input::ClickRight));
+    player.inventory[2].name = "minecraft:water_bucket";  // scooped up
+    clutch.onTick(false, true);
+    CHECK(clutch.phase() == FallClutchProcess::Phase::Idle && player.selected == 4);
+}
+
+TEST(water_clutch_waits_for_the_empty_bucket_to_show_after_landing_in_its_water) {
+    SettingsGuard settings;
+    TestWorld world(1); world.floor(0, Blocks::get().stone);
+    test::TestPlayer player; player.selected = 0;
+    player.inventory[3].name = "minecraft:water_bucket"; player.inventory[3].count = 1;
+    Baritone bot(player, [](const std::string&, bool) {}); bot.tick(world.snapshot());
+    auto& clutch = bot.fallClutch();
+    player.feet = {0.5, 10, 0.5}; player.grounded = true; CHECK(!clutch.isActive());
+    player.grounded = false; player.motion = {0, -0.08, 0}; player.feet.y = 9.9;
+    CHECK(clutch.isActive() && player.selected == 3);   // the bucket from the first tick of the fall
+    player.facing.pitch = 90; player.feet.y = 3; player.motion.y = -0.6;
+    clutch.onTick(false, true); CHECK(player.targetedUses > 0);
+    player.feet.y = 1.1; player.grounded = true; player.inWater = true;  // in the water, bucket not updated yet
+    clutch.onTick(false, true);
+    CHECK(clutch.phase() == FallClutchProcess::Phase::PickUp);
+    player.inventory[3].name = "minecraft:bucket";
+    for (int i = 0; i < 8 && clutch.phase() != FallClutchProcess::Phase::Idle; ++i) {
+        bot.controls() = {}; clutch.onTick(false, true);
+        if (bot.controls().input(Input::ClickRight)) player.inventory[3].name = "minecraft:water_bucket";
+    }
+    CHECK(clutch.phase() == FallClutchProcess::Phase::Idle && player.inventory[3].name == "minecraft:water_bucket" && player.selected == 0);
+}
+
+TEST(water_clutch_leaves_the_water_when_pickup_is_off) {
+    SettingsGuard settings;
+    Settings::get().waterClutchPickup = false;
+    TestWorld world(1); world.floor(0, Blocks::get().stone);
+    test::TestPlayer player; player.selected = 1;
+    player.inventory[5].name = "minecraft:water_bucket"; player.inventory[5].count = 1;
+    Baritone bot(player, [](const std::string&, bool) {}); bot.tick(world.snapshot());
+    auto& clutch = bot.fallClutch();
+    player.feet = {0.5, 12, 0.5}; player.grounded = true; CHECK(!clutch.isActive());
+    player.grounded = false; player.motion = {0, -0.3, 0}; player.feet.y = 11.5;
+    CHECK(clutch.isActive());
+    player.facing.pitch = 90; player.feet.y = 3; clutch.onTick(false, true);
+    player.inventory[5].name = "minecraft:bucket"; clutch.onTick(false, true);
+    CHECK(clutch.phase() == FallClutchProcess::Phase::Placed);
+    player.feet.y = 1.1; player.inWater = true;
+    for (int i = 0; i < 10; ++i) { bot.controls() = {}; clutch.onTick(false, true); CHECK(!bot.controls().input(Input::ClickRight)); }
+    CHECK(clutch.phase() == FallClutchProcess::Phase::Idle && player.selected == 1);
+}
+
+TEST(water_clutch_ignores_short_falls_water_and_the_nether) {
+    SettingsGuard settings;
+    TestWorld world(1); world.floor(0, Blocks::get().stone);
+    test::TestPlayer player;
+    player.inventory[0].name = "minecraft:water_bucket"; player.inventory[0].count = 1;
+    Baritone bot(player, [](const std::string&, bool) {}); bot.tick(world.snapshot());
+    auto& clutch = bot.fallClutch();
+    player.feet = {0.5, 5, 0.5}; CHECK(!clutch.isActive());  // 4 blocks above the floor
+    player.grounded = false; player.motion = {0, -0.6, 0}; player.feet.y = 4.5;
+    CHECK(!clutch.isActive());
+    player.grounded = true; player.feet = {0.5, 30, 0.5}; CHECK(!clutch.isActive());
+    Settings::get().autoWaterClutch = false;
+    player.grounded = false; player.feet.y = 29;
+    CHECK(!clutch.isActive());
+    Settings::get().autoWaterClutch = true;
+    player.inventory[0].name = "minecraft:bucket";             // no water bucket
+    CHECK(!clutch.isActive());
+}
+
+TEST(dangerous_blocks_show_lava_shells_closest_first) {
+    TestWorld world(2); world.floor(0, Blocks::get().stone);
+    world.fill(4, 1, 4, 8, 5, 8, Blocks::get().lava);   // a 5x5x5 lava pocket
+    BlockProps fireProps; fireProps.name = "minecraft:fire"; fireProps.collides = false;
+    const StateId fire = BlockRegistry::get().add(fireProps);
+    world.set(-3, 1, 0, fire);
+    BlockStateInterface bsi(world.snapshot());
+    auto found = scanDangerousBlocks(bsi, {0, 1, 0}, 16, 1000);
+    CHECK(!found.empty());
+    CHECK(found.front().pos == (BlockPos{-3, 1, 0}) && found.front().kind == DangerKind::Fire);
+    CHECK(std::ranges::none_of(found, [](const DangerBlock& b) { return b.pos == BlockPos{6, 3, 6}; }));  // enclosed
+    CHECK(std::ranges::any_of(found, [](const DangerBlock& b) { return b.pos == BlockPos{4, 3, 6} && b.kind == DangerKind::Lava; }));
+    CHECK(found.size() == 1 + 125 - 27);
+    CHECK(scanDangerousBlocks(bsi, {0, 1, 0}, 16, 5).size() == 5);
+    CHECK(scanDangerousBlocks(bsi, {0, 1, 0}, 2, 100).empty());
+    CHECK(dangerKind(BlockRegistry::get().props(Blocks::get().stone)) == DangerKind::None);
+}
+
+TEST(highlighted_blocks_are_found_by_name_closest_first) {
+    TestWorld world(2); world.floor(0, Blocks::get().stone);
+    world.set(3, 1, 0, Blocks::get().dirt); world.set(-1, 1, 0, Blocks::get().dirt); world.set(0, 1, 9, Blocks::get().sand);
+    auto found = findHighlightedBlocks(*world.snapshot(), {"minecraft:dirt", "minecraft:sand"}, {0, 1, 0}, 16, 10);
+    CHECK(found.size() == 3);
+    CHECK(found.front().pos == (BlockPos{-1, 1, 0}));
+    CHECK(found.back().pos == (BlockPos{0, 1, 9}));
+    CHECK(found.front().color == highlightColor("minecraft:dirt", 0) && found.back().color == highlightColor("minecraft:sand", 1));
+    CHECK(findHighlightedBlocks(*world.snapshot(), {"minecraft:sand"}, {0, 1, 0}, 5, 10).empty());   // out of range
+    CHECK(highlightColor("minecraft:deepslate_diamond_ore", 3) == (Color{60, 230, 255}));
+}
+
+TEST(pretty_block_names) {
+    CHECK(prettyBlockName("minecraft:deepslate_iron_ore") == "Deepslate Iron Ore");
+    CHECK(prettyBlockName("stone") == "Stone");
+    CHECK(prettyBlockName("minecraft:") == "");
+}
+
 TEST(gather_source_blocks_cover_natural_drops_only) {
     CHECK(!GatherProcess::sourceBlocks("minecraft:cobblestone").empty());
     CHECK(!GatherProcess::sourceBlocks("minecraft:oak_log").empty());
@@ -2731,6 +2866,40 @@ TEST(gather_plan_marks_exclusions_crafting_and_stored_materials) {
     try { bot.gather().start({{"minecraft:cobblestone", 1}}, {"unknown"}); } catch (const std::invalid_argument&) { rejected = true; }
     CHECK(rejected);
     bot.cancelEverything(); CHECK(!bot.gather().isActive());
+}
+
+TEST(gather_crafts_unminable_materials_at_the_registered_table) {
+    SettingsGuard settings;
+    TestWorld world(1); world.floor(0, Blocks::get().stone);
+    test::TestPlayer player;
+    Baritone bot(player, [](const std::string&, bool) {}); bot.tick(world.snapshot());
+    bot.storage().addLocation("chest", {1, 1, 0});
+    bot.storage().addLocation("table", {3, 1, 0});
+    const auto book = RecipeBook::vanillaBasics();
+    auto state = [&] { return bot.gather().materials().front().state; };
+    // without a table the planks are only listed and the run ends
+    bot.gather().start({{"minecraft:oak_planks", 200}}, {"chest"}, &book);
+    for (int i = 0; i < 5 && bot.gather().isActive(); ++i) bot.gather().onTick(false, true);
+    CHECK(!bot.gather().isActive() && state() == GatherProcess::State::Unsupported && !bot.produce().isActive());
+    // with one, production starts for one batch of gatherCraftBatch
+    Settings::get().gatherCraftTable = "table";
+    Settings::get().gatherCraftBatch = 64;
+    bot.gather().start({{"minecraft:oak_planks", 200}}, {"chest"}, &book);
+    bot.gather().onTick(false, true);
+    CHECK(state() == GatherProcess::State::Crafting);
+    CHECK(bot.produce().isActive());
+    CHECK(bot.gather().phaseName() == "Crafting");
+    // a failed batch marks the material and the run finishes
+    bot.produce().onLostControl();
+    bot.gather().onTick(false, true);
+    CHECK(state() == GatherProcess::State::CraftFailed);
+    for (int i = 0; i < 5 && bot.gather().isActive(); ++i) bot.gather().onTick(false, true);
+    CHECK(!bot.gather().isActive());
+    // an unknown station is refused
+    Settings::get().gatherCraftTable = "nowhere";
+    bool rejected = false;
+    try { bot.gather().start({{"minecraft:oak_planks", 1}}, {"chest"}, &book); } catch (const std::invalid_argument&) { rejected = true; }
+    CHECK(rejected);
 }
 
 TEST(gather_deposits_materials_when_the_inventory_is_full_and_keeps_throwaway) {

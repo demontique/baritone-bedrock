@@ -11,6 +11,8 @@
 #include "baritone/cache/CachedMesh.h"
 #include "baritone/elytra/ElytraPhysics.h"
 #include "baritone/schematic/SchematicWorkspace.h"
+#include "baritone/utils/DangerousBlocks.h"
+#include "baritone/utils/BlockHighlight.h"
 
 namespace sdk {
 class LevelRenderer;
@@ -38,6 +40,8 @@ public:
         std::vector<baritone::BlockPos> mostRecent;           // colorMostRecentConsidered
         std::vector<baritone::BlockPos> toBreak, toPlace, toWalkInto;
         std::vector<baritone::BlockPos> targeted;             // ours: renderTargetedBlocks, closest first
+        std::vector<baritone::DangerBlock> dangers;           // ours: renderDangerousBlocks, closest first
+        std::vector<baritone::HighlightedBlock> highlighted;  // ours: highlightBlocks, closest first
         std::optional<baritone::Vec3d> player;                // GoalYLevel box center
         baritone::GoalPtr goal;
         std::optional<baritone::BlockPos> breaking;

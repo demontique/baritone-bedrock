@@ -24,6 +24,8 @@
 #include "baritone/task/CheckpointWriter.h"
 #include "baritone/world/PortalGraph.h"
 #include "baritone/world/PortalJourney.h"
+#include "baritone/utils/DangerousBlocks.h"
+#include "baritone/utils/BlockHighlight.h"
 #include "command/CommandManager.h"
 #include "core/InputOverride.h"
 #include "core/LookBehavior.h"
@@ -81,6 +83,11 @@ public:
     // run=false only lists the materials (control panel checklist, #gather list).
     void startSchematicGather(std::vector<std::string> chests, bool full, bool run = true);
     bool gatherReading() const { return gatherPending_; }
+    // manualAutoTool (hooks/GameHooks: GameMode::startDestroyBlock / continueDestroyBlock):
+    // the game starts or keeps breaking a block, called on the game thread.
+    void onStartDestroyBlock(const baritone::BlockPos& pos);
+    void onContinueDestroyBlock() { manualTool_.lastBreakTick = ticks_; }
+    const std::string& manualToolNote() const { return manualTool_.lastNote; }
     const baritone::SchematicSurvey& schematicSurvey() const { return survey_; }
     void setBuildAssistance(bool enabled) { assistEnabled_=enabled; assistHint_.reset(); }
     bool buildAssistanceEnabled() const { return assistEnabled_; }
@@ -158,15 +165,22 @@ private:
     void updateFocusOverride(bool botControlling);
     std::optional<bool> savedCursorGrabbed_;
     void runTestAction();
-    // autoToolCrosshair: best tool for the block under the crosshair while the player mines
-    void tickCrosshairTool();
-    struct CrosshairTool {
+    // lookingAtHud: the block under the crosshair, drawn over the game window
+    void updateLookingAt();
+    std::string lookingAt_;
+    std::vector<baritone::DangerBlock> dangers_;  // renderDangerousBlocks
+    std::vector<baritone::HighlightedBlock> highlighted_;  // highlightBlocks
+    std::future<std::vector<baritone::HighlightedBlock>> highlightJob_;
+    // manualAutoTool: switches back once the player stops breaking blocks
+    void tickManualTool();
+    struct ManualTool {
         bool active = false;
         bool userOverride = false;          // the player picked another slot: leave it alone
-        std::optional<int> previousSlot;    // what was held before (autoToolCrosshairSwitchBack)
+        std::optional<int> previousSlot;    // what was held before (manualAutoToolSwitchBack)
         int selectedSlot = -1;              // what we selected
-        std::optional<baritone::BlockPos> target;
-    } crosshairTool_;
+        uint64_t lastBreakTick = 0;         // last start/continue destroy call of the game
+        std::string lastNote;               // last decision, for #autodiag and log.txt
+    } manualTool_;
     void releaseControl();
     void updateClickSelection();
     baritone::ClickSelection clickSelection_;

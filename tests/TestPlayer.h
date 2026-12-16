@@ -17,6 +17,8 @@ public:
     baritone::Rotation facing{};
     std::vector<baritone::EntityInfo> nearby;
     bool grounded = true;
+    bool inWater = false;
+    int targetedUses = 0;
     int useRequests = 0;
     int hunger = 20;
     float hitpoints = 20;
@@ -130,7 +132,8 @@ public:
     baritone::Rotation rotation() const override { return facing; }
     bool onGround() const override { return grounded; }
     bool isSneaking() const override { return false; }
-    bool isInWater() const override { return false; }
+    bool isInWater() const override { return inWater; }
+    void useHeldItemWhenTargeting() override { ++targetedUses; }
     double blockReachDistance() const override { return 4.5; }
     int selectedSlot() const override { return selected; }
     void selectSlot(int slot) override { selected = slot; }

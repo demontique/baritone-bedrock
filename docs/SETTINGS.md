@@ -18,7 +18,7 @@ Usage in the chat:
 
 Lists are written comma-separated (`#set blocksToAvoid minecraft:magma,minecraft:cactus`), colors as `r,g,b`. Changed settings are saved to `%LOCALAPPDATA%\BaritoneBedrock\settings.txt` and loaded again on the next injection.
 
-265 settings.
+283 settings.
 
 | Setting | Type | Default | Description |
 |---|---|---|---|
@@ -46,15 +46,33 @@ Lists are written comma-separated (`#set blocksToAvoid minecraft:magma,minecraft
 | `allowFallIntoLava` | boolean | `false` | Allow falling into lava (fire resistance) |
 | `assumeExternalAutoTool` | boolean | `false` | Do not switch tools: another mod does it |
 | `autoTool` | boolean | `true` | Switch to the best tool when breaking blocks |
-| `autoToolCrosshair` | boolean | `true` | When you mine by hand, hold the hotbar tool that breaks the block under the crosshair fastest |
-| `autoToolCrosshairOnLook` | boolean | `false` | autoToolCrosshair switches as soon as the crosshair is on a block, without holding attack |
-| `autoToolCrosshairSwitchBack` | boolean | `true` | autoToolCrosshair goes back to the slot you held before once you stop mining |
+| `manualAutoTool` | boolean | `true` | When you start breaking a block by hand, hold the hotbar tool that breaks it fastest |
+| `manualAutoToolSwitchBack` | boolean | `true` | manualAutoTool goes back to the slot you held before once you stop mining |
+| `autoWaterClutch` | boolean | `true` | Always: when falling waterClutchMinFall blocks or more, place water from a hotbar water bucket just before landing and pick it back up |
+| `waterClutchMinFall` | integer | `5` | Shortest fall (in blocks) autoWaterClutch saves you from |
+| `waterClutchPickup` | boolean | `true` | autoWaterClutch picks the water back up after landing in it |
+| `waterClutchPickupDelayTicks` | integer | `5` | Ticks autoWaterClutch waits in the water before picking it back up (5 = 0.25 s) |
+| `renderDangerousBlocks` | boolean | `true` | Highlight nearby dangerous blocks (lava, fire, magma, powder snow, cactus...) through walls |
+| `dangerousBlocksRadius` | integer | `16` | How far around the player renderDangerousBlocks looks, in blocks (4-32) |
+| `dangerousBlocksRenderLimit` | integer | `256` | Most dangerous blocks highlighted at once (the closest ones) |
+| `dangerousBlocksIgnoreDepth` | boolean | `true` | Render the dangerous blocks through other blocks |
+| `highlightBlocks` | block list | *(empty)* | Block types outlined through walls without going to them (#highlight; the #mine syntax) |
+| `highlightBlocksRadius` | integer | `48` | How far around the player highlightBlocks looks, in blocks (4-128) |
+| `highlightBlocksRenderLimit` | integer | `512` | Most highlightBlocks outlined at once (the closest ones) |
+| `highlightBlocksIgnoreDepth` | boolean | `true` | Render highlightBlocks through other blocks |
+| `lookingAtHud` | boolean | `true` | Show the name of the block you are looking at on the screen, above the game's coordinates |
+| `lookingAtHudScale` | integer | `0` | Text scale of lookingAtHud in pixels per font pixel; 0 = match the game (window height / 480) |
+| `lookingAtHudX` | integer | `3` | Left edge of the lookingAtHud text, in scaled pixels from the window's left |
+| `lookingAtHudY` | integer | `38` | Top edge of the lookingAtHud box, in scaled pixels from the window's top (the game's coordinates box starts at 50) |
 | `autoEat` | boolean | `true` | Eat from the hotbar whenever the food level drops below autoEatBelow, until full (works without #survival on) |
 | `autoEatBelow` | integer | `12` | autoEat starts below this food level (20 = full; 12 = more than 4 hunger bars lost) |
 | `gatherExclude` | block list | *(empty)* | Schematic materials #gather never collects (also set from the control panel) |
 | `gatherDepositAtFreeSlots` | integer | `1` | #gather goes to its chest when this many or fewer inventory slots are free |
 | `gatherDepositOther` | boolean | `true` | When the inventory is still full after depositing materials, #gather also deposits other blocks and items (keeps tools, armor, food and throwaway blocks) |
 | `gatherKeepThrowaway` | integer | `64` | Throwaway blocks (acceptableThrowawayItems) #gather keeps for pillaring and bridging |
+| `gatherCraftTable` | text | *(empty)* | Registered crafting table (#storage add) #gather crafts materials at; empty = crafted materials are only listed |
+| `gatherCraftFurnace` | text | *(empty)* | Registered furnace #gather smelts with (glass, stone, ingots); empty = no smelting |
+| `gatherCraftBatch` | integer | `128` | Most of one crafted material #gather makes before storing it (1-576) |
 | `gatherMaterialTimeoutMinutes` | integer | `15` | #gather skips a material after this many minutes without collecting any |
 | `blockPlacementPenalty` | decimal | `20.0` | Extra cost of placing a block, in ticks |
 | `blockBreakAdditionalPenalty` | decimal | `2.0` | Extra cost of breaking a block, in ticks |

@@ -8,20 +8,54 @@ constexpr int rightX = 665;
 constexpr unsigned navigation = 1 << 0;
 constexpr unsigned schematics = 1 << 1;
 constexpr unsigned gathering = 1 << 2;
-constexpr unsigned workflows = 1 << 3;
-constexpr unsigned settingsPage = 1 << 4;
-constexpr unsigned console = 1 << 5;
-constexpr std::array<const wchar_t*, 6> pageNames{L"Dashboard", L"Build", L"Gather", L"Automation", L"Settings", L"Console"};
+constexpr unsigned featuresPage = 1 << 3;
+constexpr unsigned commandsPage = 1 << 4;
+constexpr unsigned workflows = 1 << 5;
+constexpr unsigned settingsPage = 1 << 6;
+constexpr unsigned console = 1 << 7;
+constexpr std::array<const wchar_t*, 8> pageNames{L"Dashboard", L"Build", L"Gather", L"Features", L"Commands", L"Automation", L"Settings", L"Console"};
 
 struct PageControl { HWND control; unsigned pages; };
 std::vector<PageControl> pageControls;
 HWND playerBox = nullptr, breakToggleBtn = nullptr, placeToggleBtn = nullptr;
+HWND updateCheckButton = nullptr, fullscreenButton = nullptr, autoUpdateButton = nullptr;
+HWND autoToolBtn = nullptr, switchBackBtn = nullptr, autoEatBtn = nullptr, clutchBtn = nullptr, eatBelowBox = nullptr, clutchFallBox = nullptr;
+HWND pickupBtn = nullptr, pickupDelayBox = nullptr;
+HWND dangerBtn = nullptr, blockNameBtn = nullptr, highlightBox = nullptr, craftTableBox = nullptr, craftFurnaceBox = nullptr;
+
 bool logRefreshPending = true;
 std::string lastLog;
 
 std::string field(std::string_view name) {
     const auto it = latestFields.find(std::string(name));
     return it == latestFields.end() ? std::string{} : it->second;
+}
+
+// Features page: always-on helpers, mirrored from the bot's settings in the status.
+void updateFeatures() {
+    const auto toggle = [](HWND button, const wchar_t* name, const std::string& key) {
+        if (!button) return;
+        const auto state = field(key);
+        const std::wstring text = std::wstring(name) + (state.empty() ? L"  —" : state == "true" ? L"  ON" : L"  OFF");
+        if (value(button) != text) SetWindowTextW(button, text.c_str());
+    };
+    toggle(autoToolBtn, L"Auto tool", "manualAutoTool");
+    toggle(switchBackBtn, L"Switch back after mining", "manualAutoToolSwitchBack");
+    toggle(autoEatBtn, L"Auto eat", "autoEat");
+    toggle(clutchBtn, L"Water clutch", "autoWaterClutch");
+    toggle(pickupBtn, L"Auto pickup", "waterClutchPickup");
+    toggle(dangerBtn, L"Danger ESP", "renderDangerousBlocks");
+    toggle(blockNameBtn, L"Block name", "lookingAtHud");
+    const auto mirror = [](HWND box, const std::string& key) {
+        if (box && GetFocus() != box && !field(key).empty() && utf8(value(box)) != field(key)) SetWindowTextW(box, wide(field(key)).c_str());
+    };
+    mirror(eatBelowBox, "autoEatBelow");
+    mirror(clutchFallBox, "waterClutchMinFall");
+    if (pickupDelayBox && GetFocus() != pickupDelayBox && !field("waterClutchPickupDelayTicks").empty()) {
+        const auto seconds = wide(std::format("{:g}", std::atoi(field("waterClutchPickupDelayTicks").c_str()) / 20.0));
+        if (value(pickupDelayBox) != seconds) SetWindowTextW(pickupDelayBox, seconds.c_str());
+    }
+    mirror(highlightBox, "highlightBlocks");
 }
 
 // ---- Gather page: the schematic's materials with a checkbox each (unticked = excluded) ----
@@ -50,6 +84,10 @@ std::wstring materialLabel(std::string item) {
 
 void updateGatherList() {
     if (!gatherList) return;
+    // the crafting stations follow the bot's settings whenever they change there
+    static std::string mirroredTable = "\x01", mirroredFurnace = "\x01";
+    for (auto [box, key, last] : {std::tuple{craftTableBox, "gatherCraftTable", &mirroredTable}, std::tuple{craftFurnaceBox, "gatherCraftFurnace", &mirroredFurnace}})
+        if (box && GetFocus() != box && latestFields.contains(key) && field(key) != *last) { *last = field(key); SetWindowTextW(box, wide(*last).c_str()); }
     if (chestBox && GetWindowTextLengthW(chestBox) == 0 && !field("gather_chest").empty())
         SetWindowTextW(chestBox, wide(splitField(field("gather_chest"), ',').front()).c_str());
     struct Row { std::string item, required, collected, state; };
@@ -101,6 +139,127 @@ bool gatherNotify(const NMHDR& header) {
     gatherPending[item] = {ticked, GetTickCount64()};
     send(std::string("#gather ") + (ticked ? "include " : "exclude ") + item);
     return true;
+}
+
+// ---- Commands page: every command the DLL registers (apps/CommandList.inl), paged ----
+#include "CommandList.inl"
+constexpr int commandsPerPage = 10;
+HWND commandSearch, commandView, commandPrev, commandNext;
+int commandPageIndex = 0;
+std::vector<const CommandInfo*> commandMatches;  // the filtered list, all pages
+std::vector<const CommandInfo*> commandRows;     // rows shown now
+
+void setControlFont(HWND hwnd, HFONT* face) {
+    SendMessageW(hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(*face), FALSE);
+    for (auto& placed : placedControls) if (placed.hwnd == hwnd) placed.font = face;
+}
+
+std::string lowercase(std::string text) {
+    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return text;
+}
+
+void fillCommandView() {
+    if (!commandView) return;
+    const auto query = lowercase(utf8(value(commandSearch)));
+    commandMatches.clear();
+    for (const auto& command : commandList) {
+        const auto haystack = lowercase(std::string(command.name) + ' ' + command.aliases + ' ' + command.usage + ' ' + command.description);
+        if (query.empty() || haystack.find(query) != std::string::npos) commandMatches.push_back(&command);
+    }
+    const int pages = std::max(1, static_cast<int>((commandMatches.size() + commandsPerPage - 1) / commandsPerPage));
+    commandPageIndex = std::clamp(commandPageIndex, 0, pages - 1);
+    commandRows.assign(commandMatches.begin() + std::min<std::size_t>(commandMatches.size(), commandPageIndex * commandsPerPage),
+                       commandMatches.begin() + std::min<std::size_t>(commandMatches.size(), (commandPageIndex + 1) * commandsPerPage));
+    SendMessageW(commandView, WM_SETREDRAW, FALSE, 0);
+    ListView_DeleteAllItems(commandView);
+    for (std::size_t i = 0; i < commandRows.size(); ++i) {
+        const auto* command = commandRows[i];
+        auto name = wide(std::string("#") + command->name + (*command->aliases ? std::string("  (") + command->aliases + ")" : ""));
+        auto usage = wide(std::string("#") + command->usage), description = wide(command->description);
+        LVITEMW item{}; item.mask = LVIF_TEXT; item.iItem = static_cast<int>(i); item.pszText = name.data();
+        ListView_InsertItem(commandView, &item);
+        ListView_SetItemText(commandView, static_cast<int>(i), 1, usage.data());
+        ListView_SetItemText(commandView, static_cast<int>(i), 2, description.data());
+    }
+    SendMessageW(commandView, WM_SETREDRAW, TRUE, 0);
+    EnableWindow(commandPrev, commandPageIndex > 0);
+    EnableWindow(commandNext, commandPageIndex + 1 < pages);
+    InvalidateRect(window, nullptr, FALSE);
+}
+
+const CommandInfo* selectedCommand() {
+    const int index = ListView_GetNextItem(commandView, -1, LVNI_SELECTED);
+    return index >= 0 && index < static_cast<int>(commandRows.size()) ? commandRows[static_cast<std::size_t>(index)] : nullptr;
+}
+
+// Puts "#name " in the command bar at the bottom, ready for its arguments.
+void insertCommand(const CommandInfo* command) {
+    if (!command) return;
+    const auto text = wide(std::string("#") + command->name + " ");
+    SetWindowTextW(commandBox, text.c_str());
+    SetFocus(commandBox);
+    SendMessageW(commandBox, EM_SETSEL, text.size(), text.size());
+}
+
+bool commandNotify(const NMHDR& header) {
+    if (header.hwndFrom != commandView) return false;
+    if (header.code == NM_DBLCLK || header.code == NM_RETURN) insertCommand(selectedCommand());
+    return true;
+}
+
+// ---- resizing and fullscreen ----
+std::vector<std::pair<HWND, std::vector<int>>> listColumns;  // logical column widths
+
+void relayout() {
+    RECT client{};
+    GetClientRect(window, &client);
+    if (client.right <= 0 || client.bottom <= 0) return;  // minimized
+    const UINT fit = static_cast<UINT>(std::max(48, std::min(MulDiv(client.right, 96, panelWidth), MulDiv(client.bottom, 96, panelHeight))));
+    const bool rescale = fit != dpi;
+    dpi = fit;
+    originX = std::max(0, static_cast<int>(client.right - px(panelWidth)) / 2);
+    originY = std::max(0, static_cast<int>(client.bottom - px(panelHeight)) / 2);
+    if (rescale) { destroyTheme(); createTheme(); }
+    HDWP batch = BeginDeferWindowPos(static_cast<int>(placedControls.size()));
+    for (const auto& placed : placedControls)
+        if (batch) batch = DeferWindowPos(batch, placed.hwnd, nullptr, originX + px(placed.x), originY + px(placed.y), px(placed.w), px(placed.h),
+                                          SWP_NOZORDER | SWP_NOACTIVATE);
+    if (batch) EndDeferWindowPos(batch);
+    if (rescale) {
+        for (const auto& placed : placedControls) {
+            SendMessageW(placed.hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(*placed.font), TRUE);
+            wchar_t kind[16]{};
+            GetClassNameW(placed.hwnd, kind, 16);
+            if (_wcsicmp(kind, L"EDIT") == 0) SendMessageW(placed.hwnd, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(px(10), px(10)));
+        }
+        for (const auto& [list, widths] : listColumns)
+            for (std::size_t i = 0; i < widths.size(); ++i) ListView_SetColumnWidth(list, static_cast<int>(i), px(widths[i]));
+    }
+    InvalidateRect(window, nullptr, TRUE);
+}
+
+bool fullscreen = false;
+WINDOWPLACEMENT windowedPlacement{sizeof(WINDOWPLACEMENT)};
+LONG_PTR windowedStyle = 0;
+
+void toggleFullscreen() {
+    if (!fullscreen) {
+        windowedStyle = GetWindowLongPtrW(window, GWL_STYLE);
+        GetWindowPlacement(window, &windowedPlacement);
+        MONITORINFO monitor{sizeof(monitor)};
+        GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor);
+        SetWindowLongPtrW(window, GWL_STYLE, (windowedStyle & ~(WS_CAPTION | WS_THICKFRAME)) | WS_POPUP);
+        const auto& area = monitor.rcMonitor;
+        SetWindowPos(window, HWND_TOP, area.left, area.top, area.right - area.left, area.bottom - area.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+    } else {
+        SetWindowLongPtrW(window, GWL_STYLE, windowedStyle);
+        SetWindowPlacement(window, &windowedPlacement);
+        SetWindowPos(window, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+    }
+    fullscreen = !fullscreen;
+    if (fullscreenButton) SetWindowTextW(fullscreenButton, fullscreen ? L"Exit fullscreen  F11" : L"Fullscreen  F11");
+    relayout();
 }
 
 void updateLog(const std::string& tail) {
@@ -167,7 +326,12 @@ LRESULT CALLBACK commandKeys(HWND hwnd, UINT message, WPARAM wp, LPARAM lp, UINT
 
 void createControls() {
     for (std::size_t i = 0; i < pageNames.size(); ++i)
-        button(pageNames[i], 16, 104 + static_cast<int>(i) * 50, 180, NavigationPage + static_cast<int>(i), 42);
+        button(pageNames[i], 16, 100 + static_cast<int>(i) * 44, 180, NavigationPage + static_cast<int>(i), 40);
+    updateCheckButton = button(L"Check for updates", 16, 500, 180, UpdateCheck, 30);
+    fullscreenButton = button(L"Fullscreen  F11", 16, 540, 180, FullscreenToggle, 30);
+    button(L"Inject", 446, 28, 100, InjectDll, 36);
+    button(L"Reload DLL", 554, 28, 100, ReloadDll, 36);
+    button(L"Unload", 662, 28, 100, UnloadDll, 36);
     button(L"Pause", 776, 28, 92, Pause, 36);
     button(L"Resume", 876, 28, 92, Resume, 36);
     button(L"Stop all", 976, 28, 100, Stop, 36);
@@ -233,11 +397,15 @@ void createControls() {
     panelButton(gathering, L"Scan chest", 866, 264, 92, GatherScan);
     panelButton(gathering, L"Stop", 966, 264, 90, GatherStop);
     panelButton(gathering, L"Include all", 936, 342, 120, GatherIncludeAll, 28);
+    craftTableBox = panelEdit(gathering, L"", 350, 374, 170, L"Crafting table");
+    craftFurnaceBox = panelEdit(gathering, L"", 528, 374, 170, L"Furnace (optional)");
+    panelButton(gathering, L"Set crafting", 706, 374, 130, GatherCraftSet);
+    panelButton(gathering, L"No crafting", 844, 374, 110, GatherCraftOff);
     {
         INITCOMMONCONTROLSEX common{sizeof(common), ICC_LISTVIEW_CLASSES};
         InitCommonControlsEx(&common);
         gatherList = control(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_TABSTOP,
-            258, 378, 798, 192, GatherListId);
+            258, 416, 798, 154, GatherListId);
         ListView_SetExtendedListViewStyle(gatherList, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
         SetWindowTheme(gatherList, L"DarkMode_Explorer", nullptr);
         if (auto header = ListView_GetHeader(gatherList)) SetWindowTheme(header, L"DarkMode_ItemsView", nullptr);
@@ -251,7 +419,53 @@ void createControls() {
             ListView_InsertColumn(gatherList, static_cast<int>(i), &column);
         }
         pageControls.push_back({gatherList, gathering});
+        listColumns.push_back({gatherList, {330, 130, 130, 180}});
     }
+
+    // Features page.
+    autoToolBtn = panelButton(featuresPage, L"Auto tool  —", 258, 290, 371, FeatureAutoTool, 36);
+    switchBackBtn = panelButton(featuresPage, L"Switch back after mining  —", 258, 336, 371, FeatureSwitchBack, 36);
+    autoEatBtn = panelButton(featuresPage, L"Auto eat  —", 685, 290, 371, FeatureAutoEat, 36);
+    eatBelowBox = panelEdit(featuresPage, L"", 685, 358, 120, L"12");
+    panelButton(featuresPage, L"Set", 813, 358, 90, FeatureEatSet);
+    clutchBtn = panelButton(featuresPage, L"Water clutch  —", 258, 478, 181, FeatureClutch, 36);
+    pickupBtn = panelButton(featuresPage, L"Auto pickup  —", 448, 478, 181, FeaturePickup, 36);
+    clutchFallBox = panelEdit(featuresPage, L"", 310, 526, 56, L"5");
+    pickupDelayBox = panelEdit(featuresPage, L"", 450, 526, 76, L"0.25");
+    panelButton(featuresPage, L"Set", 534, 526, 95, FeatureClutchSet);
+    dangerBtn = panelButton(featuresPage, L"Danger ESP  —", 685, 478, 181, FeatureDanger, 36);
+    blockNameBtn = panelButton(featuresPage, L"Block name  —", 875, 478, 181, FeatureBlockName, 36);
+    highlightBox = panelEdit(featuresPage, L"", 685, 526, 273, L"Highlight: diamond, iron_ore...");
+    panelButton(featuresPage, L"Set", 966, 526, 90, FeatureHighlightSet);
+
+    // Commands page.
+    commandSearch = panelEdit(commandsPage, L"", 258, 236, 330, L"Search commands, e.g. mine");
+    SendMessageW(commandSearch, EM_SETLIMITTEXT, 80, 0);
+    commandPrev = panelButton(commandsPage, L"\u2190 Previous", 840, 236, 104, CommandPrev);
+    commandNext = panelButton(commandsPage, L"Next \u2192", 952, 236, 104, CommandNext);
+    {
+        commandView = control(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_TABSTOP,
+            258, 282, 798, 250, CommandViewId);
+        ListView_SetExtendedListViewStyle(commandView, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_INFOTIP);
+        SetWindowTheme(commandView, L"DarkMode_Explorer", nullptr);
+        if (auto header = ListView_GetHeader(commandView)) SetWindowTheme(header, L"DarkMode_ItemsView", nullptr);
+        ListView_SetBkColor(commandView, surface);
+        ListView_SetTextBkColor(commandView, surface);
+        ListView_SetTextColor(commandView, foreground);
+        const std::vector<int> widths{170, 300, 308};
+        const std::array<const wchar_t*, 3> names{L"Command", L"Usage", L"What it does"};
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            LVCOLUMNW column{}; column.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM;
+            column.pszText = const_cast<wchar_t*>(names[i]); column.cx = px(widths[i]); column.iSubItem = static_cast<int>(i);
+            ListView_InsertColumn(commandView, static_cast<int>(i), &column);
+        }
+        listColumns.push_back({commandView, widths});
+        pageControls.push_back({commandView, commandsPage});
+    }
+    panelButton(commandsPage, L"Put in command bar", 258, 540, 190, CommandInsert);
+    panelButton(commandsPage, L"Run now", 456, 540, 120, CommandRun);
+    panelButton(commandsPage, L"Show help", 584, 540, 130, CommandHelp);
+    fillCommandView();
 
     // Automation page.
     panelButton(workflows, L"Run queue", 258, 264, 180, TaskRun);
@@ -266,6 +480,7 @@ void createControls() {
     breakToggleBtn = panelButton(settingsPage, L"Breaking  ON", 449, 252, 180, ToggleBreak, 36);
     placeToggleBtn = panelButton(settingsPage, L"Placing  ON", 449, 316, 180, TogglePlace, 36);
     panelButton(settingsPage, L"Toggle placing in fluids", 258, 400, 371, ToggleFluidsPlace, 36);
+    autoUpdateButton = panelButton(settingsPage, updater::enabled() ? L"Panel auto-update  ON" : L"Panel auto-update  OFF", 258, 474, 371, AutoUpdateToggle, 30);
     panelButton(settingsPage, L"Toggle free look", 685, 252, 371, ToggleFreeLook, 36);
     panelButton(settingsPage, L"Toggle chunk cache", 685, 298, 371, ToggleChunkCache, 36);
     panelButton(settingsPage, L"Toggle movement log", 685, 344, 371, ToggleLogMovement, 36);
@@ -285,11 +500,11 @@ void createControls() {
     panelButton(console, L"Clear view", 670, 248, 120, LogClear, 30);
     logBox = control(L"EDIT", L"No log entries yet.", ES_READONLY | WS_TABSTOP | ES_MULTILINE |
         ES_AUTOVSCROLL | ES_AUTOHSCROLL | WS_VSCROLL | WS_HSCROLL, 258, 290, 798, 268);
-    SendMessageW(logBox, WM_SETFONT, reinterpret_cast<WPARAM>(monoFont), FALSE);
+    setControlFont(logBox, &monoFont);
     pageControls.push_back({logBox, console});
 
     commandBox = panelEdit(0, L"", 296, 623, 654, L"Type a command, e.g. #goto ~20 ~ ~");
-    SendMessageW(commandBox, WM_SETFONT, reinterpret_cast<WPARAM>(monoFont), FALSE);
+    setControlFont(commandBox, &monoFont);
     SendMessageW(commandBox, EM_SETLIMITTEXT, 4096, 0);
     SetWindowSubclass(commandBox, commandKeys, 1, 0);
     button(L"Send", 962, 623, 94, Send);
@@ -318,8 +533,19 @@ void paintPanel(HWND hwnd) {
         drawText(dc, text, rect(x + 16, y, width - 16, 20), headingFont, foreground);
     };
 
-    roundBox(dc, rect(16, 18, 44, 44), 10, accentDark, accentDark);
-    drawText(dc, L"B", rect(16, 18, 44, 44), valueFont, RGB(255, 255, 255), DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+    {
+        // the logo (apps/logo.ico), loaded at the size it is drawn so it stays sharp
+        static HICON logo = nullptr;
+        static int logoSize = 0;
+        if (logoSize != px(44)) {
+            if (logo) DestroyIcon(logo);
+            logoSize = px(44);
+            logo = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, logoSize, logoSize, LR_DEFAULTCOLOR));
+        }
+        const auto box = rect(16, 18, 44, 44);
+        if (logo) DrawIconEx(dc, box.left, box.top, logo, logoSize, logoSize, 0, nullptr, DI_NORMAL);
+        else drawText(dc, L"B", box, valueFont, RGB(255, 255, 255), DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+    }
     drawText(dc, L"BARITONE", rect(70, 20, 132, 22), boldFont, foreground);
     label(L"BEDROCK PANEL", 70, 43, 132);
     fill(dc, rect(16, 82, 180, 1), border);
@@ -331,6 +557,7 @@ void paintPanel(HWND hwnd) {
     const bool waiting = connection.empty() || connection == "Loading world";
     const auto connectionTitle = online ? L"Connected" : waiting ? L"Connecting" : L"Disconnected";
     const auto connectionColor = online ? success : waiting ? accent : danger;
+    drawText(dc, wide(updater::status), rect(18, 454, 176, 40), smallFont, muted, DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
     roundBox(dc, rect(16, 606, 180, 72), 10, inputBackground, border);
     roundBox(dc, rect(30, 624, 9, 9), 9, connectionColor, connectionColor);
     drawText(dc, connectionTitle, rect(47, 618, 140, 24), boldFont, connectionColor);
@@ -405,16 +632,44 @@ void paintPanel(HWND hwnd) {
         for (const auto& row : rows) {
             const auto parts = splitField(row, '|');
             if (parts.size() != 4) continue;
-            done += parts[3] == "Done"; craft += parts[3] == "Needs crafting"; excluded += parts[3] == "Excluded";
+            done += parts[3] == "Done"; excluded += parts[3] == "Excluded";
+            craft += parts[3] == "Needs crafting" || parts[3] == "Crafting" || parts[3] == "Can't craft";
         }
         std::wstring summary = state.empty() ? L"Load a schematic on the Build page, then read its materials."
             : wide(state) + L" · " + std::to_wstring(done) + L"/" + std::to_wstring(rows.size()) + L" materials done";
-        if (craft) summary += L" · " + std::to_wstring(craft) + L" need crafting";
+        if (craft) summary += L" · " + std::to_wstring(craft) + (field("gatherCraftTable").empty() ? L" need crafting (set a table below)" : L" to craft");
         if (excluded) summary += L" · " + std::to_wstring(excluded) + L" excluded";
         drawText(dc, summary, rect(258, 288, 798, 22), boldFont, foreground);
         card(contentX, 332, contentWidth, 248);
         heading(L"MATERIALS · UNTICK TO EXCLUDE", 258, 346, 500);
-        label(L"Full inventory → chest → keep collecting. Crafted blocks are listed, not gathered.", 520, 346, 400);
+        label(L"Full inventory → chest → keep collecting.", 520, 346, 400);
+        label(L"CRAFT AT", 258, 382, 90);
+    }
+    if (selectedPage == FeaturesPage) {
+        card(contentX, 196, halfWidth, 236);
+        card(rightX, 196, halfWidth, 236);
+        heading(L"AUTO TOOL", 258, 212, 342);
+        label(L"Breaking a block by hand switches to the", 258, 240, 371);
+        label(L"fastest tool in your hotbar, then back.", 258, 258, 371);
+        label(L"Works with any input; off while the bot mines.", 258, 386, 371);
+        heading(L"AUTO EAT", 685, 212, 342);
+        label(L"Eats the best food in your hotbar until full", 685, 240, 371);
+        label(L"when food drops below this level (20 = full):", 685, 258, 371);
+        label(L"EAT BELOW", 685, 336, 120);
+        label(L"12 = more than 4 hunger bars lost.", 685, 400, 371);
+        card(contentX, 444, halfWidth, 136);
+        card(rightX, 444, halfWidth, 136);
+        heading(L"WATER BUCKET CLUTCH", 258, 456, 342);
+        label(L"FALL", 258, 533, 50);
+        label(L"PICKUP S", 374, 533, 74);
+        heading(L"VISUALS", 685, 456, 342);
+    }
+    if (selectedPage == CommandsPage) {
+        card(contentX, 196, contentWidth, 384);
+        heading(L"ALL COMMANDS", 258, 208, 300);
+        const int pages = std::max(1, static_cast<int>((commandMatches.size() + commandsPerPage - 1) / commandsPerPage));
+        label(std::format(L"Page {} of {} · {} commands", commandPageIndex + 1, pages, commandMatches.size()), 600, 243, 232);
+        label(L"Double-click a command to put it in the command bar below.", 724, 547, 332);
     }
     if (selectedPage == WorkflowsPage) {
         card(contentX, 196, contentWidth, 240);
@@ -440,7 +695,7 @@ void paintPanel(HWND hwnd) {
         drawText(dc, L"Placing blocks", rect(258, 314, 185, 22), boldFont, foreground);
         label(L"Allow the bot to place blocks", 258, 338, 185);
         label(L"PLACING IN FLUIDS", 258, 378, 342);
-        label(L"Breaking / placing apply to every process.", 258, 452, 342);
+        label(L"Breaking / placing apply to every process.", 258, 446, 342);
         label(L"Toggle buttons apply immediately in Minecraft.", 685, 484, 342);
         card(contentX, 528, contentWidth, 52);
         fill(dc, rect(258, 549, 8, 8), danger);
@@ -454,6 +709,8 @@ void paintPanel(HWND hwnd) {
     card(contentX, 606, contentWidth, 68);
     drawText(dc, L">#", rect(258, 624, 34, 32), monoFont, accent, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
     if (!panelMessage.empty())
-        drawText(dc, wide(panelMessage), rect(contentX + 5, 584, contentWidth - 10, 18), smallFont, danger);
+        drawText(dc, wide(panelMessage), rect(contentX + 5, 584, contentWidth - 10, 18), smallFont,
+                 panelMessage.starts_with("Injected") || panelMessage.starts_with("Unloaded") ? success
+                 : panelMessage.ends_with("...") ? accent : danger);
     EndPaint(hwnd, &paint);
 }

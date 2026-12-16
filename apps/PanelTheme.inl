@@ -24,7 +24,13 @@ HBRUSH backgroundBrush, inputBrush;
 HWND hoveredButton = nullptr;
 
 int px(int logical) { return MulDiv(logical, static_cast<int>(dpi), 96); }
-RECT rect(int x, int y, int w, int h) { return {px(x), px(y), px(x + w), px(y + h)}; }
+// The layout is drawn on a 1100 x 700 logical canvas scaled by `dpi` (fitted to the window when
+// it is resized or fullscreen) and centred in the client area at (originX, originY).
+int originX = 0, originY = 0;
+RECT rect(int x, int y, int w, int h) { return {originX + px(x), originY + px(y), originX + px(x + w), originY + px(y + h)}; }
+// Every child control with its logical rectangle, moved and re-fonted on resize.
+struct PlacedControl { HWND hwnd; int x, y, w, h; HFONT* font; };
+std::vector<PlacedControl> placedControls;
 
 HFONT makeFont(int size, int weight, const wchar_t* family = L"Segoe UI") {
     return CreateFontW(-px(size), 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
@@ -59,8 +65,9 @@ void darkTitle(HWND hwnd) {
     DwmSetWindowAttribute(hwnd, captionColor, &background, sizeof(background));
 }
 
-HWND panelWindow(const wchar_t* name, const wchar_t* title, int width, int height, HWND owner, HINSTANCE instance) {
-    constexpr DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+HWND panelWindow(const wchar_t* name, const wchar_t* title, int width, int height, HWND owner, HINSTANCE instance, bool resizable = false) {
+    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN |
+        (resizable ? WS_THICKFRAME | WS_MAXIMIZEBOX : 0);
     RECT client = rect(0, 0, width, height);
     AdjustWindowRectExForDpi(&client, style, FALSE, WS_EX_CONTROLPARENT, GetDpiForSystem());
     const int outerWidth = client.right - client.left;
@@ -128,8 +135,9 @@ HWND control(const wchar_t* type, const wchar_t* label, DWORD style, int x, int 
     if (clickable) style = (style & ~BS_TYPEMASK) | BS_OWNERDRAW;
     if (edit) style |= WS_BORDER;
     HWND out = CreateWindowExW(0, type, label, WS_CHILD | WS_VISIBLE | style,
-        px(x), px(y), px(width), px(height), window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
+        originX + px(x), originY + px(y), px(width), px(height), window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
     SendMessageW(out, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
+    placedControls.push_back({out, x, y, width, height, &font});
     if (clickable) SetWindowSubclass(out, trackButton, 1, 0);
     if (edit || kind == L"LISTBOX") SetWindowTheme(out, L"DarkMode_Explorer", nullptr);
     if (edit) SendMessageW(out, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(px(10), px(10)));
@@ -151,8 +159,9 @@ void paintButton(const DRAWITEMSTRUCT& item) {
     const bool mainPanel = parent == window;
     const bool stop = id == Stop || id == MapStop || id == UnloadBot || id == Clear || id == GatherStop;
     const bool primary = id == Send || id == Go || id == Mine || id == Preview || id == BuildNow ||
-        id == TaskRun || id == FlowApply || id == MapGo || id == GatherAll;
-    const bool toggle = id == ToggleBreak || id == TogglePlace;
+        id == TaskRun || id == FlowApply || id == MapGo || id == GatherAll || id == InjectDll || id == ReloadDll;
+    const bool toggle = id == ToggleBreak || id == TogglePlace || id == FeatureAutoTool || id == FeatureSwitchBack ||
+        id == FeatureAutoEat || id == FeatureClutch || id == FeatureDanger || id == FeatureBlockName || id == FeaturePickup || id == AutoUpdateToggle;
     const std::wstring text = value(item.hwndItem);
     const bool toggleOn = toggle && text.size() >= 2 && text.compare(text.size() - 2, 2, L"ON") == 0;
 
@@ -179,7 +188,7 @@ void paintButton(const DRAWITEMSTRUCT& item) {
     auto label = item.rcItem;
     UINT flags = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
     if (nav) {
-        constexpr std::array<const wchar_t*, 6> symbols{L"\uE80F", L"\uE7B8", L"\uE719", L"\uE9D9", L"\uE713", L"\uE756"};
+        constexpr std::array<const wchar_t*, 8> symbols{L"\uE80F", L"\uE7B8", L"\uE719", L"\uE945", L"\uE8FD", L"\uE9D9", L"\uE713", L"\uE756"};
         auto icon = label;
         icon.left += px(13);
         icon.right = icon.left + px(24);

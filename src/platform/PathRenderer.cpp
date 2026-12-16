@@ -403,6 +403,24 @@ void PathRenderer::render(sdk::LevelRenderer* renderer, sdk::ScreenContext* scre
             widen(lines, start, 2.0);
             depthMode(lines, start, s.renderTargetedBlocksIgnoreDepth);
         }
+        // ours: lava, fire and other blocks that hurt, through walls
+        if (s.renderDangerousBlocks && !f.dangers.empty()) {
+            const std::size_t start = lines.size();
+            for (const auto& d : f.dangers) {
+                const sdk::Color tint = d.kind == baritone::DangerKind::Lava   ? sdk::Color{1.0f, 0.25f, 0.05f, 0.55f}
+                                        : d.kind == baritone::DangerKind::Fire ? sdk::Color{1.0f, 0.6f, 0.0f, 0.6f}
+                                                                               : sdk::Color{1.0f, 0.9f, 0.2f, 0.6f};
+                addBlockBox(lines, d.pos, tint, 0.002);
+            }
+            depthMode(lines, start, s.dangerousBlocksIgnoreDepth);
+        }
+        // ours: the block types picked with #highlight, through walls
+        if (!f.highlighted.empty()) {
+            const std::size_t start = lines.size();
+            for (const auto& h : f.highlighted) addBlockBox(lines, h.pos, color(h.color, 0.85f), 0.004);
+            widen(lines, start, 1.5);
+            depthMode(lines, start, s.highlightBlocksIgnoreDepth);
+        }
         const std::size_t pathLines = lines.size();
         if (s.renderPath) {
             if (s.renderSelectionBoxes) {

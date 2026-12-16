@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+import struct
 from import_recipes import import_directory, jsonc, parse_recipe, DEFAULT_TAGS
 
 
@@ -29,7 +30,8 @@ class ImportTests(unittest.TestCase):
 
     def test_metadata_containers_stations_and_malformed_grid_are_refused(self):
         mutations = [
-            lambda r: r["key"]["X"].update(data=0),
+            lambda r: r["key"]["X"].update(data=3),
+            lambda r: r["key"]["X"].update(item="planks", data=9),
             lambda r: r["key"]["X"].update(item="milk_bucket"),
             lambda r: r.update(tags=["stonecutter"]),
             lambda r: r.update(pattern=["XXXX"]),
@@ -42,6 +44,33 @@ class ImportTests(unittest.TestCase):
             mutate(doc["minecraft:recipe_shaped"])
             with self.subTest(doc=doc), self.assertRaises(ValueError):
                 parse_recipe(doc, DEFAULT_TAGS)
+
+    def test_legacy_variants_map_to_modern_items(self):
+        doc = shaped("planks")
+        recipe = doc["minecraft:recipe_shaped"]
+        recipe["key"]["X"] = {"item": "log2", "data": 0}
+        recipe["result"] = {"item": "planks", "data": 4, "count": 4}
+        recipe["group"] = "planks"
+        output, count, groups, _, _ = parse_recipe(doc, DEFAULT_TAGS)
+        self.assertEqual((output, count), ("minecraft:acacia_planks", 4))
+        self.assertIn((3, ("minecraft:acacia_log",)), groups)
+        recipe["result"] = {"item": "iron_pickaxe"}
+        recipe["key"]["X"] = {"item": "planks"}  # no data: any planks
+        self.assertEqual(len(parse_recipe(doc, DEFAULT_TAGS)[2][1][1]), 6)
+        recipe["key"]["X"] = {"item": "iron_ingot", "data": 0}  # the default variant of a plain item
+        self.assertIn((3, ("minecraft:iron_ingot",)), parse_recipe(doc, DEFAULT_TAGS)[2])
+
+    def test_brarchive_is_read_like_a_directory(self):
+        body = json.dumps(shaped()).encode()
+        name = b"iron_pickaxe.json"
+        entry = bytes([len(name)]) + name.ljust(247, b"\0") + struct.pack("<II", 0, len(body))
+        archive = b"\x7d\x27\x25\xb1\xa0\x52\x70\x26" + struct.pack("<II", 1, 1) + entry + body
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "recipes.brarchive"
+            path.write_bytes(archive)
+            catalog, report = import_directory(path)
+            self.assertEqual(report["imported_outputs"], 1)
+            self.assertIn('"minecraft:iron_pickaxe"', catalog)
 
     def test_comments_keep_string_content(self):
         self.assertEqual(jsonc('{/* comment */"url":"https://example.test/a//b",// line\n"text":"quote\\\"//"}'), {"url": "https://example.test/a//b", "text": 'quote"//'})

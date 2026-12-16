@@ -51,15 +51,33 @@ struct Color {
     X(bool, allowFallIntoLava, false, "Allow falling into lava (fire resistance)")                                    \
     X(bool, assumeExternalAutoTool, false, "Do not switch tools: another mod does it")                                \
     X(bool, autoTool, true, "Switch to the best tool when breaking blocks")                                           \
-    X(bool, autoToolCrosshair, true, "When you mine by hand, hold the hotbar tool that breaks the block under the crosshair fastest") \
-    X(bool, autoToolCrosshairOnLook, false, "autoToolCrosshair switches as soon as the crosshair is on a block, without holding attack") \
-    X(bool, autoToolCrosshairSwitchBack, true, "autoToolCrosshair goes back to the slot you held before once you stop mining") \
+    X(bool, manualAutoTool, true, "When you start breaking a block by hand, hold the hotbar tool that breaks it fastest") \
+    X(bool, manualAutoToolSwitchBack, true, "manualAutoTool goes back to the slot you held before once you stop mining") \
+    X(bool, autoWaterClutch, true, "Always: when falling waterClutchMinFall blocks or more, place water from a hotbar water bucket just before landing and pick it back up") \
+    X(int, waterClutchMinFall, 5, "Shortest fall (in blocks) autoWaterClutch saves you from") \
+    X(bool, waterClutchPickup, true, "autoWaterClutch picks the water back up after landing in it") \
+    X(int, waterClutchPickupDelayTicks, 5, "Ticks autoWaterClutch waits in the water before picking it back up (5 = 0.25 s)") \
+    X(bool, renderDangerousBlocks, true, "Highlight nearby dangerous blocks (lava, fire, magma, powder snow, cactus...) through walls") \
+    X(int, dangerousBlocksRadius, 16, "How far around the player renderDangerousBlocks looks, in blocks (4-32)") \
+    X(int, dangerousBlocksRenderLimit, 256, "Most dangerous blocks highlighted at once (the closest ones)") \
+    X(bool, dangerousBlocksIgnoreDepth, true, "Render the dangerous blocks through other blocks") \
+    X(BlockList, highlightBlocks, BlockList(), "Block types outlined through walls without going to them (#highlight; the #mine syntax)") \
+    X(int, highlightBlocksRadius, 48, "How far around the player highlightBlocks looks, in blocks (4-128)") \
+    X(int, highlightBlocksRenderLimit, 512, "Most highlightBlocks outlined at once (the closest ones)") \
+    X(bool, highlightBlocksIgnoreDepth, true, "Render highlightBlocks through other blocks") \
+    X(bool, lookingAtHud, true, "Show the name of the block you are looking at on the screen, above the game's coordinates") \
+    X(int, lookingAtHudScale, 0, "Text scale of lookingAtHud in pixels per font pixel; 0 = match the game (window height / 480)") \
+    X(int, lookingAtHudX, 3, "Left edge of the lookingAtHud text, in scaled pixels from the window's left") \
+    X(int, lookingAtHudY, 38, "Top edge of the lookingAtHud box, in scaled pixels from the window's top (the game's coordinates box starts at 50)") \
     X(bool, autoEat, true, "Eat from the hotbar whenever the food level drops below autoEatBelow, until full (works without #survival on)") \
     X(int, autoEatBelow, 12, "autoEat starts below this food level (20 = full; 12 = more than 4 hunger bars lost)") \
     X(BlockList, gatherExclude, BlockList(), "Schematic materials #gather never collects (also set from the control panel)") \
     X(int, gatherDepositAtFreeSlots, 1, "#gather goes to its chest when this many or fewer inventory slots are free") \
     X(bool, gatherDepositOther, true, "When the inventory is still full after depositing materials, #gather also deposits other blocks and items (keeps tools, armor, food and throwaway blocks)") \
     X(int, gatherKeepThrowaway, 64, "Throwaway blocks (acceptableThrowawayItems) #gather keeps for pillaring and bridging") \
+    X(std::string, gatherCraftTable, "", "Registered crafting table (#storage add) #gather crafts materials at; empty = crafted materials are only listed") \
+    X(std::string, gatherCraftFurnace, "", "Registered furnace #gather smelts with (glass, stone, ingots); empty = no smelting") \
+    X(int, gatherCraftBatch, 128, "Most of one crafted material #gather makes before storing it (1-576)") \
     X(int, gatherMaterialTimeoutMinutes, 15, "#gather skips a material after this many minutes without collecting any") \
     X(double, blockPlacementPenalty, 20.0, "Extra cost of placing a block, in ticks")                                 \
     X(double, blockBreakAdditionalPenalty, 2.0, "Extra cost of breaking a block, in ticks")                           \

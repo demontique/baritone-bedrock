@@ -73,8 +73,11 @@ withdraws supplies and recovers it in Survival. See [portable shulker setup](WIN
 | `#tunnel <height> <width> <depth>` | Clear a box of that size in front of you, using the builder. |
 | `#blacklist` | During `#goto <block>` or `#mine`: ignore the closest target. |
 | `#find <block> [block...]` | List the known positions of these blocks. |
-| `#gather <chest> [chest...] [full\|remaining]` | Collect the loaded schematic's materials and store them in registered chests, emptying the inventory there whenever it is full. See [gathering](MODULES.md#gathering-schematic-materials). |
+| `#gather <chest> [chest...] [full\|remaining]` | Collect the loaded schematic's materials (crafting the rest when `#gather craft` set a table) and store them in registered chests, emptying the inventory there whenever it is full. See [gathering](MODULES.md#gathering-schematic-materials). |
 | `#gather list [full\|remaining]` / `#gather status` / `#gather stop` | Read the material list without starting / show progress / stop. |
+| `#gather craft <table> [furnace]` / `#gather craft off` | Craft (and smelt, with a furnace) the materials that cannot be mined, at registered stations, after mining. See [gathering](MODULES.md#gathering-schematic-materials). |
+| `#autodiag` | Show what `manualAutoTool`, `autoEat` and `autoWaterClutch` currently see (process in control, crosshair, last auto tool decision, food level, hotbar food). |
+| `#highlight [add] <block...>` | Outline block types through walls within `highlightBlocksRadius` (48) blocks without going to them, e.g. `#highlight diamond iron_ore ancient_debris`. Ores take the colour of their drop. `remove <block...>`, `set [block...]`, `clear`, `list`. Saved in `highlightBlocks`. |
 | `#gather exclude <item...>` / `#gather include <item...>` / `#gather excluded` | Skip materials (saved in `gatherExclude`; also from the control panel's Gather page). |
 
 `#mine` understands ore families:

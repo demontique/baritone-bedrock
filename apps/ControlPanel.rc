@@ -1,0 +1,2 @@
+// Control panel resources: the logo (tools/make_logo.py) as the application icon.
+1 ICON "logo.ico"

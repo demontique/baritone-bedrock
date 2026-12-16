@@ -9,5 +9,7 @@ namespace paths {
 const std::filesystem::path& dataDir();
 // Returns a local save key or a unique key for the current visit.
 std::string worldKey(std::string_view levelId);
+// The name in levelname.txt of the local save with this id, empty when there is none.
+std::string worldSaveName(std::string_view levelId);
 
 }  // namespace paths

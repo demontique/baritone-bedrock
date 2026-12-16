@@ -20,6 +20,7 @@
 #include "core/GameVersion.h"
 #include "memory/Signatures.h"
 #include "memory/Memory.h"
+#include "hooks/GameHooks.h"
 #include "platform/GhostTexturePack.h"
 #include "platform/PathRenderer.h"
 
@@ -739,11 +740,97 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         }
         throw CommandError("Usage: #animals list|breed|harvest");
     }});
-    manager.add({{"gather"}, "gather <chest> [chest...] [full|remaining] | list [full|remaining] | status | stop | exclude <item...> | include <item...> | excluded",
-        "Collect the materials of the loaded schematic and store them in registered chests", [&bot](const Args& args) {
+    manager.add({{"autodiag"}, "autodiag", "Show what manualAutoTool, autoEat and autoWaterClutch currently see", [&bot](const Args&) {
+        auto& player = bot.player();
+        auto& b = bot.baritone();
+        const auto& s = baritone::Settings::get();
+        auto* process = b.control().mostRecentInControl();
+        chat::info(std::format("Process in control: {} | creative: {} | container open: {}",
+            process ? process->displayName() : "none", player.isCreative(), player.containerOpen()));
+        chat::info(std::format("manualAutoTool: {} (switch back {}) | autoWaterClutch: {} from {} blocks",
+            s.manualAutoTool, s.manualAutoToolSwitchBack, s.autoWaterClutch, s.waterClutchMinFall));
+        sdk::Level* level = player.level();
+        const sdk::HitResult* hit = level ? level->hitResult() : nullptr;
+        if (mem::isReadable(hit, sizeof(sdk::HitResult)))
+            chat::info(std::format("Crosshair: type {} at {} {} {}", hit->type, hit->block.x, hit->block.y, hit->block.z));
+        else chat::info("Crosshair: no hit result");
+        chat::info("Last auto tool decision: " + (bot.manualToolNote().empty() ? std::string("none yet (start breaking a block)") : bot.manualToolNote()));
+        const int food = b.survival().hotbarFoodSlot();
+        chat::info(std::format("Food level: {} (autoEat {} below {}) | hotbar food: {} | wants to eat: {} | eating active: {}",
+            player.foodLevel(), s.autoEat ? "on," : "off,", s.autoEatBelow,
+            food >= 0 ? std::format("slot {} {}", food + 1, player.hotbar(food).name) : std::string("none"),
+            b.survival().wantsAutoEat(), b.survival().isActive()));
+        std::string hotbar;
+        for (int i = 0; i < 9; ++i) { const auto st = player.hotbar(i); hotbar += std::format("{}:{} ", i + 1, st.empty() ? "-" : st.name); }
+        chat::info("Hotbar: " + hotbar + std::format("(selected {})", player.selectedSlot() + 1));
+    }});
+    manager.add({{"highlight"}, "highlight [add] <block...> | remove <block...> | set [block...] | clear | list",
+        "Outline block types through walls without going to them, e.g. #highlight diamond iron_ore ancient_debris", [&bot](const Args& args) {
+        auto& list = baritone::Settings::get().highlightBlocks;
+        const std::string action = args.empty() ? "list" : args[0];
+        auto show = [&] {
+            if (list.empty()) { chat::info("Nothing highlighted. Example: #highlight diamond iron_ore ancient_debris"); return; }
+            std::string text;
+            for (const auto& name : list) text += (text.empty() ? "" : ", ") + name;
+            chat::info(std::format("Highlighting within {} blocks: {}", baritone::Settings::get().highlightBlocksRadius, text));
+        };
+        if (action == "list" && args.size() <= 1) { show(); return; }
+        if (action == "clear" && args.size() == 1) { list.clear(); bot.saveSettings(); chat::info("Highlights cleared"); return; }
+        const bool remove = action == "remove", set = action == "set";
+        const std::size_t first = (remove || set || action == "add") ? 1 : 0;
+        if (remove && args.size() < 2) throw CommandError("Usage: #highlight remove <block...>");
+        std::vector<std::string> names;
+        for (std::size_t i = first; i < args.size(); ++i) {
+            std::stringstream parts(args[i]);
+            for (std::string part; std::getline(parts, part, ',');)
+                if (!part.empty()) names.push_back(baritone::BlockFilter::normalize(part));
+        }
+        if (!remove) {
+            const auto& registry = baritone::BlockRegistry::get();
+            for (const auto& name : names) {
+                const baritone::BlockFilter filter(std::vector<std::string>{name});
+                bool known = registry.size() <= 1;
+                for (std::size_t id = 1; id < registry.size() && !known; ++id)
+                    known = filter.matches(registry.props(static_cast<baritone::StateId>(id)));
+                if (!known) throw CommandError("Unknown block '" + name + "' (use the block id, e.g. diamond_ore, deepslate_iron_ore, chest)");
+            }
+        }
+        if (set) list.clear();
+        for (const auto& name : names) {
+            std::erase(list, name);
+            if (!remove) list.push_back(name);
+        }
+        bot.saveSettings();
+        show();
+    }});
+    manager.add({{"gather"}, "gather <chest> [chest...] [full|remaining] | list [full|remaining] | status | stop | exclude <item...> | include <item...> | excluded | craft <table> [furnace] | craft off",
+        "Collect the materials of the loaded schematic (crafting and smelting the rest) and store them in registered chests", [&bot](const Args& args) {
         auto& gather = bot.baritone().gather();
         auto& excluded = baritone::Settings::get().gatherExclude;
         const std::string action = args.empty() ? "status" : args[0];
+        if (action == "craft") {
+            auto& s = baritone::Settings::get();
+            const auto& locations = bot.baritone().storage().locations();
+            if (args.size() == 1) {
+                chat::info(s.gatherCraftTable.empty() ? "Gather does not craft. Register a crafting table with #storage add table x y z, then #gather craft table [furnace]"
+                    : std::format("Gather crafts at '{}'{} ({} recipe descriptions known)", s.gatherCraftTable,
+                        s.gatherCraftFurnace.empty() ? std::string(", no furnace (no glass, stone or ingots)") : " and smelts in '" + s.gatherCraftFurnace + "'",
+                        bot.recipeBook().recipes().size()));
+                return;
+            }
+            if (args.size() == 2 && args[1] == "off") { s.gatherCraftTable.clear(); s.gatherCraftFurnace.clear(); bot.saveSettings(); chat::info("Gather will only list materials that need crafting"); return; }
+            if (args.size() > 3) throw CommandError("Usage: #gather craft <table> [furnace] | #gather craft off");
+            for (std::size_t i = 1; i < args.size(); ++i)
+                if (!locations.contains(args[i])) throw CommandError("Unknown storage location '" + args[i] + "'; register it with #storage add " + args[i] + " x y z");
+            if (args.size() == 3 && locations.at(args[1]) == locations.at(args[2])) throw CommandError("The crafting table and the furnace must be different blocks");
+            s.gatherCraftTable = args[1];
+            s.gatherCraftFurnace = args.size() == 3 ? args[2] : "";
+            bot.saveSettings();
+            chat::info(std::format("Gather will craft missing materials at '{}'{}", args[1], args.size() == 3 ? " and smelt in '" + args[2] + "'" : std::string()));
+            if (bot.recipeBook().recipes().size() < 50)
+                chat::info("Only basic recipes are known: import the game's with tools/import_recipes.py (see docs/MODULES.md, Gather)");
+            return;
+        }
         if (action == "status" && args.size() <= 1) {
             if (bot.gatherReading()) { chat::info("Reading the schematic's materials..."); return; }
             if (gather.materials().empty()) { chat::info("No gather run yet. Load a schematic, register a chest with #storage add, then #gather <chest>"); return; }

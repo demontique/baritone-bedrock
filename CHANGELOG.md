@@ -2,6 +2,74 @@
 
 All notable changes to Baritone Bedrock. Versions follow [semantic versioning](https://semver.org/).
 
+## 1.13.0
+
+Windows x64 release for **Minecraft Bedrock 26.70**, package `1.26.7101.0`.
+
+- New `autoWaterClutch` (on by default, also during manual play): when you fall
+  `waterClutchMinFall` (5) blocks or more onto something that is not water, with a water bucket
+  in the hotbar, the bot holds the bucket, looks down, places the water just before the impact
+  and scoops it back up `waterClutchPickupDelayTicks` (0.25 s) after you land in it, then returns to
+  your previous slot. The bucket is held from the first tick of the fall.
+  `waterClutchPickup` (on) turns the pickup off; the Features page has the switch and the pickup time
+  in seconds. Not in the
+  Nether, in Creative, or while the bot follows a path (its own fall movements already clutch).
+- Fixed for 26.71: what the crosshair points at (`Level::getHitResult`) moved from Level+0x1F0 to
+  +0x1E8 and the world's save id from +0x260 to +0x258, so the water clutch never clicked, the
+  block name HUD stayed empty and every visit to a local world got fresh, isolated data
+  (waypoints, storage locations). The hit result offset is now read from the game's getter at
+  runtime, the world id is found by matching the save folders, and the clutch falls back to its
+  own ray trace if the game's pick is unreadable.
+- New `renderDangerousBlocks` (on by default): lava, fire, campfires, magma, powder snow, cactus,
+  sweet berry bushes, wither roses and pointed dripstone within `dangerousBlocksRadius` (16)
+  blocks are outlined through walls (lava red, fire orange, the rest yellow). Lava inside a lake
+  is skipped, so lakes show their surface and shores.
+- `#gather` now crafts and smelts the materials it cannot mine: after `#gather craft <table>
+  [furnace]` (settings `gatherCraftTable`, `gatherCraftFurnace`), each crafted material is made by
+  the `#produce` machinery in batches of `gatherCraftBatch` and stored like mined ones; mined
+  materials are stored first so recipes cannot use them up. New states "Crafting" and
+  "Can't craft". Also set from the Gather page.
+- `tools/import_recipes.py` reads the game's packed recipes: a `recipes.brarchive`, or the whole
+  `data/behavior_packs` folder with every `vanilla_<version>` layer applied in order. Old item ids
+  with variant numbers ("planks" data 4) map to today's names, and the cosmetic `group` field is
+  accepted: about 300 recipes import instead of 170. A loaded `recipes.txt` no longer drops the
+  built-in basics.
+- New `#highlight <block...>` (setting `highlightBlocks`): outlines the chosen block types
+  through walls within `highlightBlocksRadius` (48) blocks without going to them, ores in the
+  colour of their drop. Also on the Features page.
+- New `lookingAtHud` (on by default): the name of the block under the crosshair ("Block: Iron
+  Ore") is shown in the game's HUD font and style directly above the game's coordinates, while
+  in game (hidden in menus, the inventory and chat). Drawn by a click-through overlay that
+  follows the game window; position and size via `lookingAtHudX`, `lookingAtHudY` and
+  `lookingAtHudScale`. Does not show in exclusive fullscreen.
+- Control panel: resizable and maximizable; **F11** (or the sidebar button) toggles borderless
+  fullscreen. The layout scales to the window.
+- Control panel: new **Commands** page listing every command with its usage and description,
+  10 per page, with search; double-click (or "Put in command bar") to fill the command bar,
+  "Run now" and "Show help". The list is generated from the DLL's command registrations
+  (`tools/gen_command_list.py`, checked by ctest).
+- Control panel: **auto-update**. On start and every 6 hours it checks the latest GitHub release;
+  when it is newer it downloads the panel, the DLL and the PDB, swaps them in (files in use are
+  renamed aside, so a DLL loaded in Minecraft keeps running until `#unload` and a new inject) and
+  restarts. The DLL is updated where Minecraft last loaded it from (remembered in
+  `%LOCALAPPDATA%\BaritoneBedrock\panel.ini`), otherwise next to the panel. "Check for updates"
+  in the sidebar; "Panel auto-update" on the Settings page turns it off.
+- Control panel: built-in **injector**. "Inject" loads the newest `BaritoneBedrock.dll` (the most
+  recently built one under `Documents\baritone-re`, next to the panel, or where the updater
+  installed it) into Minecraft; "Reload DLL" unloads the running copy cleanly and injects the
+  newest build; "Unload" removes the bot without restarting the game. The DLL is injected from a
+  private copy under `%LOCALAPPDATA%\BaritoneBedrock\inject`, so builds can overwrite the
+  original while the game runs.
+- Control panel: new logo (an isometric bedrock block with a path across it) as the app, window
+  and taskbar icon and in the sidebar (`tools/make_logo.py` draws `apps/logo.ico`).
+- Auto tool rebuilt as `manualAutoTool` (replaces `autoToolCrosshair`): it hooks the game's own
+  `GameMode::startDestroyBlock` / `continueDestroyBlock`, so it switches to the fastest hotbar
+  tool exactly when you start breaking a block (any input device) and back
+  (`manualAutoToolSwitchBack`) a few ticks after you stop. No mouse polling.
+- Control panel: new **Features** page with switches for auto tool, switching back, auto eat (and
+  its food level) and the water bucket clutch (and its minimum fall), mirrored live from the bot.
+- New `#autodiag`: shows what the auto tool, auto eat and the water clutch currently see.
+
 ## 1.12.0
 
 Windows x64 release for **Minecraft Bedrock 26.70**, package `1.26.7101.0`.

@@ -19,5 +19,8 @@ std::optional<SelectionClick> pollSelectionClick();
 // The player is holding the attack (left) mouse button. Physical events only: the bot's own
 // clicks bypass the feed hook.
 bool attackHeld();
+// GameMode::startDestroyBlock / continueDestroyBlock (vtable slots 1 and 3) of the local
+// player, for manualAutoTool. Installed once, from the first tick with a player.
+void installDestroyHooks(void* gameMode);
 
 }  // namespace gamehooks

@@ -1,7 +1,8 @@
 """Import local Bedrock shaped/shapeless recipes into a Baritone planning catalog.
 
-Reads a matching game/behavior-pack recipes directory, never downloads or changes
-Minecraft files. Unsupported metadata, unlock conditions, container returns and
+Reads a matching game/behavior-pack recipes directory, a packed recipes.brarchive, or
+the game's data/behavior_packs folder (vanilla plus every vanilla_<version> layer, as the
+game applies them); never downloads or changes Minecraft files. Unsupported metadata, unlock conditions, container returns and
 unresolved tags are reported instead of guessed. Native crafting remains authoritative.
 """
 import argparse
@@ -9,6 +10,7 @@ from collections import Counter
 import json
 from pathlib import Path
 import re
+import struct
 
 MAX_OUTPUTS = 2048
 ID = re.compile(r"[a-z0-9_]+:[a-z0-9_]+(?:[./-][a-z0-9_]+)*\Z")
@@ -34,6 +36,103 @@ def jsonc(text):
     return json.loads(token.sub(lambda m: m[0] if m[0].startswith('"') else " ", text))
 
 
+# The game's recipe files still use pre-flattening item ids with a "data" variant number
+# ("minecraft:planks" data 4 = acacia planks). Those families map to today's item ids; without
+# data (or 32767) they mean any variant. Other items accept no data or data 0 only.
+COLORS = ("white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan",
+          "purple", "blue", "brown", "green", "red", "black")
+WOOD6 = ("oak", "spruce", "birch", "jungle", "acacia", "dark_oak")
+LEGACY_FAMILIES = {
+    "minecraft:planks": [f"minecraft:{w}_planks" for w in WOOD6],
+    "minecraft:log": [f"minecraft:{w}_log" for w in WOOD6[:4]],
+    "minecraft:log2": [f"minecraft:{w}_log" for w in WOOD6[4:]],
+    "minecraft:wooden_slab": [f"minecraft:{w}_slab" for w in WOOD6],
+    "minecraft:fence": [f"minecraft:{w}_fence" for w in WOOD6],
+    "minecraft:boat": [f"minecraft:{w}_boat" for w in WOOD6],
+    "minecraft:wool": [f"minecraft:{c}_wool" for c in COLORS],
+    "minecraft:carpet": [f"minecraft:{c}_carpet" for c in COLORS],
+    "minecraft:stained_glass": [f"minecraft:{c}_stained_glass" for c in COLORS],
+    "minecraft:stained_glass_pane": [f"minecraft:{c}_stained_glass_pane" for c in COLORS],
+    "minecraft:concrete": [f"minecraft:{c}_concrete" for c in COLORS],
+    "minecraft:concrete_powder": [f"minecraft:{c}_concrete_powder" for c in COLORS],
+    "minecraft:stained_hardened_clay": [f"minecraft:{c}_terracotta" for c in COLORS],
+    "minecraft:bed": [f"minecraft:{c}_bed" for c in COLORS],
+    "minecraft:stone": ["minecraft:stone", "minecraft:granite", "minecraft:polished_granite", "minecraft:diorite",
+                        "minecraft:polished_diorite", "minecraft:andesite", "minecraft:polished_andesite"],
+    "minecraft:stonebrick": ["minecraft:stone_bricks", "minecraft:mossy_stone_bricks", "minecraft:cracked_stone_bricks",
+                             "minecraft:chiseled_stone_bricks"],
+    "minecraft:sandstone": ["minecraft:sandstone", "minecraft:chiseled_sandstone", "minecraft:cut_sandstone", "minecraft:smooth_sandstone"],
+    "minecraft:red_sandstone": ["minecraft:red_sandstone", "minecraft:chiseled_red_sandstone", "minecraft:cut_red_sandstone",
+                                "minecraft:smooth_red_sandstone"],
+    "minecraft:quartz_block": ["minecraft:quartz_block", "minecraft:chiseled_quartz_block", "minecraft:quartz_pillar", "minecraft:smooth_quartz"],
+    "minecraft:prismarine": ["minecraft:prismarine", "minecraft:dark_prismarine", "minecraft:prismarine_bricks"],
+    "minecraft:coal": ["minecraft:coal", "minecraft:charcoal"],
+}
+# "any variant" families whose first entry is not a stand-in for the others
+ANY_ONLY_DEFAULT = {"minecraft:stone", "minecraft:sandstone", "minecraft:red_sandstone", "minecraft:quartz_block",
+                    "minecraft:prismarine", "minecraft:coal", "minecraft:stonebrick"}
+
+
+def item_choices(spec, single=False):
+    """Item ids an item reference allows (one for a result)."""
+    value = identifier(spec["item"])
+    data = spec.get("data")
+    if data is not None and type(data) is not int:
+        raise ValueError("Unsupported ingredient metadata or descriptor")
+    family = LEGACY_FAMILIES.get(value)
+    if family:
+        if data is None or data == 32767:
+            if single or value in ANY_ONLY_DEFAULT:
+                return (family[0],)
+            return tuple(family)
+        if not 0 <= data < len(family):
+            raise ValueError("Unsupported ingredient metadata or descriptor")
+        return (family[data],)
+    if data not in (None, 0, 32767):
+        raise ValueError("Unsupported ingredient metadata or descriptor")
+    return (value,)
+
+
+def read_brarchive(path):
+    """{name: bytes} from a Bedrock .brarchive: 16-byte header (magic, count, version), then
+    256-byte entries (name length, name, data offset, size), then the file data."""
+    data = path.read_bytes()
+    if len(data) < 16 or len(data) > 64 * 1024 * 1024:
+        raise ValueError("Not a .brarchive file")
+    count, version = struct.unpack_from("<II", data, 8)
+    base = 16 + count * 256
+    if version != 1 or count > 10000 or base > len(data):
+        raise ValueError("Unsupported .brarchive version or size")
+    files = {}
+    for index in range(count):
+        entry = 16 + index * 256
+        length = data[entry]
+        name = data[entry + 1:entry + 1 + length].decode("utf-8")
+        offset, size = struct.unpack_from("<II", data, entry + 248)
+        if length > 247 or base + offset + size > len(data) or "/" in name or "\\" in name or name.startswith("."):
+            raise ValueError("Corrupt .brarchive entry")
+        files[name] = data[base + offset:base + offset + size]
+    return files
+
+
+def read_game_packs(packs):
+    """The game's behavior_packs folder: vanilla, then vanilla_<version> in version order, each
+    replacing same-named recipe files of the ones before (how the game layers them)."""
+    layers = []
+    for folder in packs.iterdir():
+        match = re.fullmatch(r"vanilla(?:_(\d+(?:\.\d+)*))?", folder.name)
+        archive = folder / "__brarchive" / "recipes.brarchive"
+        if match and archive.is_file():
+            version = tuple(int(part) for part in match[1].split(".")) if match[1] else ()
+            layers.append((version, archive))
+    if not layers:
+        raise ValueError("No vanilla*/__brarchive/recipes.brarchive in this folder")
+    files = {}
+    for _, archive in sorted(layers):
+        files.update(read_brarchive(archive))
+    return files
+
+
 def quantity(value):
     if type(value) is not int or not 1 <= value <= 64:
         raise ValueError("Quantity must be an integer 1..64")
@@ -41,11 +140,13 @@ def quantity(value):
 
 
 def ingredient(spec, tags):
-    if not isinstance(spec, dict) or set(spec) - {"item", "tag", "count"} or ("item" in spec) == ("tag" in spec):
+    if not isinstance(spec, dict) or set(spec) - {"item", "tag", "count", "data"} or ("item" in spec) == ("tag" in spec):
         raise ValueError("Unsupported ingredient metadata or descriptor")
     count = quantity(spec.get("count", 1))
     if "item" in spec:
-        return count, (identifier(spec["item"]),)
+        return count, item_choices(spec)
+    if "data" in spec:
+        raise ValueError("Unsupported ingredient metadata or descriptor")
     tag = identifier(spec["tag"])
     choices = tags.get(tag)
     if not isinstance(choices, list) or not 1 <= len(choices) <= 16:
@@ -65,14 +166,17 @@ def parse_recipe(document, tags):
     if not isinstance(recipe, dict) or recipe.get("tags") != ["crafting_table"]:
         raise ValueError("Recipe requires an unsupported workstation or workstation combination")
     # Recipes consuming tools/containers must not silently discard return items.
-    if set(recipe) - {"description", "tags", "pattern", "key", "ingredients", "result", "priority", "assume_symmetry", "unlock"}:
+    if set(recipe) - {"description", "tags", "pattern", "key", "ingredients", "result", "priority", "assume_symmetry", "unlock", "group"}:
         raise ValueError("Unsupported recipe fields")
     result = recipe.get("result")
     if isinstance(result, list) and len(result) == 1:
         result = result[0]
-    if not isinstance(result, dict) or set(result) - {"item", "count"}:
+    if not isinstance(result, dict) or set(result) - {"item", "count", "data"} or "item" not in result:
         raise ValueError("Unsupported output metadata or multiple results")
-    output = identifier(result.get("item"))
+    try:
+        output = item_choices(result, single=True)[0]
+    except ValueError:
+        raise ValueError("Unsupported output metadata or multiple results") from None
     output_count = quantity(result.get("count", 1))
     groups = Counter()
     if kind.endswith("recipe_shaped"):
@@ -112,24 +216,37 @@ def import_directory(directory, tags=None):
             mapping[identifier(tag)] = choices
     selected, origins = {}, {}
     report = {"imported_outputs": 0, "skipped": [], "alternative_recipes": [], "unlock_recipes": [], "source": str(directory.resolve())}
-    files = sorted(directory.rglob("*.json"))
-    if len(files) > 10000:
-        raise ValueError("Recipe directory exceeds 10000 files")
-    for file in files:
-        try:
+    packed = None
+    if directory.is_file() and directory.suffix == ".brarchive":
+        packed = read_brarchive(directory)
+    elif directory.is_dir() and (directory / "vanilla" / "__brarchive" / "recipes.brarchive").is_file():
+        packed = read_game_packs(directory)
+    if packed is not None:
+        entries = [(name, lambda body=body: body.decode("utf-8-sig")) for name, body in sorted(packed.items())
+                   if name.endswith(".json") and len(body) <= 256 * 1024]
+    else:
+        files = sorted(directory.rglob("*.json"))
+        if len(files) > 10000:
+            raise ValueError("Recipe directory exceeds 10000 files")
+
+        def read(file):
             if file.is_symlink() or file.stat().st_size > 256 * 1024:
                 raise ValueError("Recipe file is linked or exceeds 256 KiB")
-            output, count, groups, priority, unlock = parse_recipe(jsonc(file.read_text(encoding="utf-8-sig")), mapping)
-            candidate = (priority, sum(g[0] for g in groups), str(file.relative_to(directory)), count, groups)
+            return file.read_text(encoding="utf-8-sig")
+        entries = [(str(file.relative_to(directory)), lambda file=file: read(file)) for file in files]
+    for name, text in entries:
+        try:
+            output, count, groups, priority, unlock = parse_recipe(jsonc(text()), mapping)
+            candidate = (priority, sum(g[0] for g in groups), name, count, groups)
             if output in selected:
-                report["alternative_recipes"].append({"output": output, "file": str(file.relative_to(directory)), "policy": "one deterministic recipe per output: priority, ingredient count, path"})
+                report["alternative_recipes"].append({"output": output, "file": name, "policy": "one deterministic recipe per output: priority, ingredient count, path"})
             if output not in selected or candidate[:3] < selected[output][:3]:
                 selected[output] = candidate
-                origins[output] = str(file.relative_to(directory))
+                origins[output] = name
             if unlock:
-                report["unlock_recipes"].append(str(file.relative_to(directory)))
-        except (OSError, ValueError, TypeError, KeyError) as error:
-            report["skipped"].append({"file": str(file.relative_to(directory)), "reason": str(error)})
+                report["unlock_recipes"].append(name)
+        except (OSError, ValueError, TypeError, KeyError, UnicodeDecodeError) as error:
+            report["skipped"].append({"file": name, "reason": str(error)})
     if not selected or len(selected) > MAX_OUTPUTS:
         raise ValueError(f"Expected 1..{MAX_OUTPUTS} supported output recipes")
     lines = ["BARITONE_RECIPES 1"]
@@ -147,12 +264,12 @@ def import_directory(directory, tags=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", type=Path)
+    parser.add_argument("directory", type=Path, help="recipes directory, a recipes.brarchive, or the game's data/behavior_packs folder (all vanilla versions layered)")
     parser.add_argument("output", type=Path)
     parser.add_argument("--tags", type=Path, help="Explicit JSON mapping from ingredient tags to exact item IDs")
     args = parser.parse_args()
-    if not args.directory.is_dir():
-        parser.error("Choose a local recipes directory matching your game/behavior pack")
+    if not args.directory.is_dir() and not (args.directory.is_file() and args.directory.suffix == ".brarchive"):
+        parser.error("Choose a local recipes directory or recipes.brarchive matching your game/behavior pack")
     report_path = args.output.with_suffix(args.output.suffix + ".report.json")
     if args.output.exists() or report_path.exists():
         parser.error("Choose new output/report paths; existing files are preserved")

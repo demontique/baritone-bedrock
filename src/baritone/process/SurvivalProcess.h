@@ -29,8 +29,10 @@ private:
     std::vector<BlockPos> threats() const;
     bool needsSupplies() const;
     // Settings autoEat: hungry, with food in the hotbar and not cooling down after a failure
+public:
     bool wantsAutoEat() const;
     int hotbarFoodSlot() const;
+private:
     std::chrono::steady_clock::time_point autoEatRetry_{};
     mutable bool warnedNoFood_ = false;
     void mode(std::string next);

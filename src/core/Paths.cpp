@@ -3,6 +3,7 @@
 #include <Windows.h>
 #include <ShlObj.h>
 #include <format>
+#include <fstream>
 
 namespace paths {
 
@@ -66,6 +67,29 @@ std::string worldKey(std::string_view levelId) {
     const auto* bytes = reinterpret_cast<const unsigned char*>(&guid);
     for (std::size_t i = 0; i < sizeof guid; ++i) key += std::format("{:02x}", static_cast<unsigned>(bytes[i]));
     return key;
+}
+
+std::string worldSaveName(std::string_view levelId) {
+    if (levelId.empty() || levelId.size() > 64 ||
+        levelId.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-=+") != std::string_view::npos)
+        return {};
+    PWSTR roaming = nullptr;
+    std::filesystem::path users;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &roaming)))
+        users = std::filesystem::path(roaming) / "Minecraft Bedrock" / "Users";
+    CoTaskMemFree(roaming);
+    std::error_code ec;
+    if (users.empty()) return {};
+    for (std::filesystem::directory_iterator it(users, ec), end; !ec && it != end; it.increment(ec)) {
+        std::ifstream file(it->path() / "games" / "com.mojang" / "minecraftWorlds" / std::string(levelId) / "levelname.txt");
+        std::string name;
+        if (file && std::getline(file, name)) {
+            if (name.size() > 128) name.resize(128);
+            while (!name.empty() && (name.back() == '\r' || name.back() == ' ')) name.pop_back();
+            return name;
+        }
+    }
+    return {};
 }
 
 }  // namespace paths

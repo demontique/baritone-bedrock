@@ -17,6 +17,9 @@
 #include "memory/Hooks.h"
 #include "memory/Signatures.h"
 #include "platform/PathRenderer.h"
+#include "platform/WorldTracker.h"
+#include "baritone/utils/RayTrace.h"
+#include "baritone/world/BlockStateInterface.h"
 #include "sdk/Game.h"
 #include "sdk/Recipes.h"
 #include "sdk/Render.h"
@@ -202,7 +205,14 @@ bool targetingBlock() {
     sdk::Level* level = Bot::get().player().level();
     if (!level) return false;
     const sdk::HitResult* hit = level->hitResult();
-    if (!mem::isReadable(hit, sizeof(sdk::HitResult)) || hit->type != 0) return false;
+    if (!mem::isReadable(hit, sizeof(sdk::HitResult))) {
+        // the game's pick is unreadable (a moved member after an update): trace the same ray
+        // through the world copy, which is what the game's pick would find
+        auto& player = Bot::get().player();
+        baritone::BlockStateInterface bsi(platform::WorldTracker::get().snapshot());
+        return baritone::rayTrace(bsi, player.eyePosition(), player.rotation(), player.blockReachDistance()).has_value();
+    }
+    if (hit->type != 0) return false;
     // the game's pick can reach further than a placement is allowed: blockReachDistance from the eyes
     baritone::Vec3d eye = Bot::get().player().eyePosition();
     double dx = hit->pos.x - eye.x, dy = hit->pos.y - eye.y, dz = hit->pos.z - eye.z;
@@ -245,15 +255,58 @@ bool __fastcall mouseInput(void* a1, void* a2, void* a3) {
             g_pressedButton = 2;
             g_pressedAt = GetTickCount64();
             logger::debug("auto use: right click on the targeted block");
+        } else if (GetTickCount64() < g_autoUseUntil) {
+            static ULONGLONG lastMiss = 0;
+            if (GetTickCount64() - lastMiss >= 50) {  // once per tick at most
+                lastMiss = GetTickCount64();
+                sdk::Level* level = Bot::get().player().level();
+                const sdk::HitResult* hit = level ? level->hitResult() : nullptr;
+                const bool readable = mem::isReadable(hit, sizeof(sdk::HitResult));
+                logger::debug("auto use: armed, no block in reach (hit type {}, at {:.1f} {:.1f} {:.1f})", readable ? hit->type : -1,
+                              readable ? hit->pos.x : 0.0, readable ? hit->pos.y : 0.0, readable ? hit->pos.z : 0.0);
+            }
         }
     });
     return g_mouseInput(a1, a2, a3);
 }
 
+using StartDestroyFn = bool(__fastcall*)(void*, const sdk::BlockPos&, uint8_t, bool&);
+using ContinueDestroyFn = bool(__fastcall*)(void*, const sdk::BlockPos&, uint8_t, const sdk::Vec3&, bool&);
+StartDestroyFn g_startDestroy = nullptr;
+ContinueDestroyFn g_continueDestroy = nullptr;
+bool g_destroyHooksTried = false;
+
+bool __fastcall startDestroyBlock(void* gameMode, const sdk::BlockPos& pos, uint8_t face, bool& destroyed) {
+    hooks::Guard guard;
+    safe::run("manual auto tool", [&] { Bot::get().onStartDestroyBlock({pos.x, pos.y, pos.z}); });
+    return g_startDestroy(gameMode, pos, face, destroyed);
+}
+
+bool __fastcall continueDestroyBlock(void* gameMode, const sdk::BlockPos& pos, uint8_t face, const sdk::Vec3& player, bool& destroyed) {
+    hooks::Guard guard;
+    Bot::get().onContinueDestroyBlock();
+    return g_continueDestroy(gameMode, pos, face, player, destroyed);
+}
+
 }  // namespace
 
+void installDestroyHooks(void* gameMode) {
+    if (g_destroyHooksTried || !mem::isReadable(gameMode, sizeof(void*))) return;
+    g_destroyHooksTried = true;
+    auto** vtable = *static_cast<void***>(gameMode);
+    if (!mem::isReadable(vtable, 4 * sizeof(void*))) { logger::error("GameMode vtable unreadable: manualAutoTool unavailable"); return; }
+    hooks::create("GameMode::startDestroyBlock", vtable[1], reinterpret_cast<void*>(&startDestroyBlock), reinterpret_cast<void**>(&g_startDestroy));
+    hooks::create("GameMode::continueDestroyBlock", vtable[3], reinterpret_cast<void*>(&continueDestroyBlock), reinterpret_cast<void**>(&g_continueDestroy));
+}
+
 void requestClick(int button) { g_clickRequest = button; }
-bool attackHeld() { return g_attackHeld.load(); }
+bool attackHeld() {
+    // The feed hook sees the game's own mouse events; the physical button state covers input
+    // the game takes another way (raw input, remote desktop). GetAsyncKeyState reports physical
+    // buttons, so follow the "swap buttons" setting for the logical left one.
+    const int left = GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON;
+    return g_attackHeld.load() || (GetAsyncKeyState(left) & 0x8000) != 0;
+}
 void holdUseItem(int milliseconds) { g_holdUseUntil = milliseconds > 0 ? GetTickCount64() + milliseconds : 0; }
 
 void autoUseWhileTargeting(int ms) { g_autoUseUntil = GetTickCount64() + ms; }

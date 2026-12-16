@@ -37,6 +37,7 @@ Baritone::Baritone(PlayerContext& player, Notify notify)
       loadout_(*this),
       logistics_(*this),
       gather_(*this),
+      fallClutch_(*this),
       construction_(*this),
       maintenance_(*this),
       undo_(*this),
@@ -69,6 +70,7 @@ Baritone::Baritone(PlayerContext& player, Notify notify)
     control_.registerProcess(&loadout_);
     control_.registerProcess(&logistics_);
     control_.registerProcess(&gather_);
+    control_.registerProcess(&fallClutch_);
     control_.registerProcess(&construction_);
     control_.registerProcess(&maintenance_);
     control_.registerProcess(&undo_);

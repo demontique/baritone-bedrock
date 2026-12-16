@@ -7,7 +7,10 @@
 #include <array>
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <future>
 #include <iomanip>
@@ -16,6 +19,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 #include "baritone/task/Workflow.h"
 #include "baritone/world/MapFrame.h"
@@ -32,14 +36,17 @@ std::vector<std::string> commandHistory;
 int commandHistoryCursor = -1;
 enum Id { Send = 100, Stop, Pause, Resume, Go, Mine, Browse, Preview, Verify, Requirements, Repair, Clear,
     Rotate0, Rotate90, Rotate180, Rotate270, MirrorX, MirrorNone, AddGoal, AddMine, AddBuild, AddWait, TaskRun, TaskPause, TaskList, Why, Doctor, WorkflowEditor, TexturedPreview, ExportReport, ManualBuild, TechnicalAudit, WorldMap,
-    NavigationPage = 200, SchematicsPage, GatherPage, WorkflowsPage, SettingsPage, ConsolePage, FlowApply = 600, MapGo = 750, MapStop,
+    NavigationPage = 200, SchematicsPage, GatherPage, FeaturesPage, CommandsPage, WorkflowsPage, SettingsPage, ConsolePage, FlowApply = 600, MapGo = 750, MapStop,
     PresetWood = 800, PresetDiamond, PresetIron, PresetCoal, PresetStone,
     DirPlusX, DirMinusX, DirPlusZ, DirMinusZ,
     QuickExplore, QuickFarm, QuickSurface, QuickAxis, QuickTunnel, FollowGo, FlyGo, GoToBlock,
     ToggleBreak, TogglePlace, ToggleFreeLook, ToggleLogMovement, ToggleChunkCache, ToggleElytraJump,
     SettingsList, SettingsReset, SettingsSave, UnloadBot, BuildNow,
     ChipHelp, ChipDebug, ChipInv, ChipStop, LogClear, ToggleFluidsPlace,
-    GatherAll = 900, GatherMissing, GatherStop, GatherScan, GatherRead, GatherIncludeAll, GatherListId };
+    GatherAll = 900, GatherMissing, GatherStop, GatherScan, GatherRead, GatherIncludeAll, GatherListId, GatherCraftSet, GatherCraftOff,
+    CommandPrev = 950, CommandNext, CommandInsert, CommandRun, CommandHelp, CommandSearchId, CommandViewId,
+    UpdateCheck = 980, FullscreenToggle, AutoUpdateToggle, InjectDll, ReloadDll, UnloadDll,
+    FeatureAutoTool = 1000, FeatureSwitchBack, FeatureAutoEat, FeatureEatSet, FeatureClutch, FeatureClutchSet, FeatureDanger, FeatureBlockName, FeatureHighlightSet, FeaturePickup };
 std::string panelMessage;
 std::wstring wide(const std::string& text) {
     int n = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
@@ -104,6 +111,8 @@ void send(std::string command) {
 #include "PanelTheme.inl"
 #include "WorkflowEditor.inl"
 #include "MapPanel.inl"
+#include "PanelUpdater.inl"
+#include "PanelInjector.inl"
 #include "PanelLayout.inl"
 std::string coordinates() { return utf8(value(xBox)) + " " + utf8(value(yBox)) + " " + utf8(value(zBox)); }
 void action(int id) {
@@ -159,6 +168,58 @@ void action(int id) {
             send("#storage scan " + quoted(chestBox)); break;
         }
         case GatherStop: send("#gather stop"); break;
+        case GatherCraftSet: {
+            if (value(craftTableBox).empty()) { panelMessage = "Enter a crafting table registered with #storage add"; InvalidateRect(window, nullptr, FALSE); break; }
+            send("#gather craft " + quoted(craftTableBox) + (value(craftFurnaceBox).empty() ? std::string() : " " + quoted(craftFurnaceBox))); break;
+        }
+        case GatherCraftOff: SetWindowTextW(craftTableBox, L""); SetWindowTextW(craftFurnaceBox, L""); send("#gather craft off"); break;
+        case CommandPrev: --commandPageIndex; fillCommandView(); break;
+        case CommandNext: ++commandPageIndex; fillCommandView(); break;
+        case CommandInsert: insertCommand(selectedCommand()); break;
+        case CommandRun: if (auto* command = selectedCommand()) send(std::string("#") + command->name); break;
+        case CommandHelp: if (auto* command = selectedCommand()) send(std::string("#help ") + command->name); break;
+        case UpdateCheck: updater::start(true); InvalidateRect(window, nullptr, FALSE); break;
+        case FullscreenToggle: toggleFullscreen(); break;
+        case FeatureAutoTool: send("#set toggle manualAutoTool"); break;
+        case FeatureSwitchBack: send("#set toggle manualAutoToolSwitchBack"); break;
+        case FeatureAutoEat: send("#set toggle autoEat"); break;
+        case FeatureClutch: send("#set toggle autoWaterClutch"); break;
+        case FeaturePickup: send("#set toggle waterClutchPickup"); break;
+        case FeatureDanger: send("#set toggle renderDangerousBlocks"); break;
+        case FeatureBlockName: send("#set toggle lookingAtHud"); break;
+        case FeatureHighlightSet: {
+            std::string list = utf8(value(highlightBox));
+            for (char& c : list) if (c == ' ' || c == ';') c = ',';
+            send("#highlight set " + list);
+            break;
+        }
+        case FeatureEatSet: case FeatureClutchSet: {
+            HWND box = id == FeatureEatSet ? eatBelowBox : clutchFallBox;
+            const auto text = utf8(value(box));
+            const bool number = !text.empty() && std::all_of(text.begin(), text.end(), [](unsigned char c) { return std::isdigit(c); });
+            if (!number) { panelMessage = "Enter a whole number"; InvalidateRect(window, nullptr, FALSE); break; }
+            send(std::string("#set ") + (id == FeatureEatSet ? "autoEatBelow " : "waterClutchMinFall ") + text);
+            if (id == FeatureClutchSet && !value(pickupDelayBox).empty()) {
+                // seconds in the box, ticks (1/20 s) in the setting
+                const auto seconds = utf8(value(pickupDelayBox));
+                char* end = nullptr;
+                const double parsed = std::strtod(seconds.c_str(), &end);
+                if (end == seconds.c_str() || *end || parsed < 0 || parsed > 5) {
+                    panelMessage = "Pickup time: seconds from 0 to 5, e.g. 0.25"; InvalidateRect(window, nullptr, FALSE); break;
+                }
+                send("#set waterClutchPickupDelayTicks " + std::to_string(static_cast<int>(std::lround(parsed * 20))));
+            }
+            break;
+        }
+        case InjectDll: injector::start(injector::Action::Inject); break;
+        case ReloadDll: injector::start(injector::Action::Reload); break;
+        case UnloadDll: injector::start(injector::Action::Unload); break;
+        case AutoUpdateToggle: {
+            const bool on = !updater::enabled();
+            updater::writeConfig("autoUpdate", on ? "1" : "0");
+            SetWindowTextW(autoUpdateButton, on ? L"Panel auto-update  ON" : L"Panel auto-update  OFF");
+            break;
+        }
         case GatherIncludeAll: {
             const auto excluded = field("gather_exclude");
             if (!excluded.empty()) { auto items = excluded; std::replace(items.begin(), items.end(), ',', ' '); send("#gather include " + items); }
@@ -184,7 +245,8 @@ void refresh() {
         }
         constexpr std::array visibleFields{"connection", "version", "world", "dimension", "position",
             "queue", "queue_progress", "activity", "latest", "schematic", "build_assistance", "allowBreak", "allowPlace", "production",
-            "gather_state", "gather_chest", "gather_materials", "gather_exclude"};
+            "gather_state", "gather_chest", "gather_materials", "gather_exclude",
+            "manualAutoTool", "manualAutoToolSwitchBack", "autoEat", "autoEatBelow", "autoWaterClutch", "waterClutchMinFall"};
         const bool changed = std::any_of(visibleFields.begin(), visibleFields.end(), [&](const char* key) {
             return fields[key] != field(key);
         });
@@ -193,10 +255,15 @@ void refresh() {
             if (breakToggleBtn) SetWindowTextW(breakToggleBtn, field("allowBreak") == "true" ? L"Breaking  ON" : L"Breaking  OFF");
             if (placeToggleBtn) SetWindowTextW(placeToggleBtn, field("allowPlace") == "true" ? L"Placing  ON" : L"Placing  OFF");
             updateGatherList();
+            updateFeatures();
             InvalidateRect(window, nullptr, FALSE);
         }
     }
-    if (!statusJob.valid() && tick % 10 == 0) { minecraftPid = findMinecraft(); statusJob = std::async(std::launch::async, [pid = minecraftPid] { return transact(pid, "@status", true); }); }
+    if (!updater::running && GetTickCount64() - updater::lastCheck > 6ull * 60 * 60 * 1000) updater::start(false);
+    if (!statusJob.valid() && tick % 10 == 0) {
+        const DWORD previousPid = minecraftPid;
+        minecraftPid = findMinecraft();
+        if (minecraftPid && (minecraftPid != previousPid || tick % 600 == 0)) updater::rememberLoadedDll(minecraftPid); statusJob = std::async(std::launch::async, [pid = minecraftPid] { return transact(pid, "@status", true); }); }
     if (commandJob.valid() && commandJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) { auto error = commandJob.get(); if (!error.empty()) { panelMessage = std::move(error); InvalidateRect(window, nullptr, FALSE); } }
     if (!commandJob.valid() && !commands.empty()) {
         auto command = std::move(commands.front()); commands.pop_front();
@@ -215,6 +282,17 @@ void refresh() {
 }
 LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
     if (message == WM_CREATE) { window = hwnd; darkTitle(hwnd); createControls(); return 0; }
+    if (message == WM_SIZE) { if (wparam != SIZE_MINIMIZED && window) relayout(); return 0; }
+    if (message == WM_GETMINMAXINFO) {
+        auto* limits = reinterpret_cast<MINMAXINFO*>(lparam);
+        limits->ptMinTrackSize = {MulDiv(panelWidth, 60, 100), MulDiv(panelHeight, 60, 100)};
+        return 0;
+    }
+    if (message == updater::doneMessage) { updater::finished(); return 0; }
+    if (message == injector::doneMessage) { injector::finished(); return 0; }
+    if (message == WM_COMMAND && HIWORD(wparam) == EN_CHANGE && LOWORD(wparam) == CommandSearchId) {
+        commandPageIndex = 0; fillCommandView(); return 0;
+    }
     if (message == WM_PAINT) { paintPanel(hwnd); return 0; }
     if (message == WM_ERASEBKGND) return 1;
     if (auto result = themeMessage(message, wparam, lparam)) return *result;
@@ -226,6 +304,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpara
     }
     if (message == WM_TIMER) { refresh(); return 0; }
     if (message == WM_NOTIFY && gatherNotify(*reinterpret_cast<NMHDR*>(lparam))) return 0;
+    if (message == WM_NOTIFY && commandNotify(*reinterpret_cast<NMHDR*>(lparam))) return 0;
     if (message == WM_DESTROY) { KillTimer(hwnd, 1); PostQuitMessage(0); return 0; }
     return DefWindowProcW(hwnd, message, wparam, lparam);
 }
@@ -239,10 +318,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
             unsigned(MulDiv(workArea.bottom - workArea.top - 64, 96, panelHeight + 24))}));
     createTheme();
     WNDCLASSW cls{}; cls.hInstance = instance; cls.lpszClassName = L"BaritoneControlPanel"; cls.lpfnWndProc = windowProc; cls.hCursor = LoadCursorW(nullptr, IDC_ARROW); cls.hbrBackground = backgroundBrush; RegisterClassW(&cls);
-    window = panelWindow(cls.lpszClassName, L"Baritone Bedrock - Control Panel", panelWidth, panelHeight, nullptr, instance);
+    window = panelWindow(cls.lpszClassName, L"Baritone Bedrock - Control Panel", panelWidth, panelHeight, nullptr, instance, true);
     if (!window) { destroyTheme(); return 1; }
+    // the logo as the window and taskbar icon (the exe icon comes from ControlPanel.rc)
+    for (auto [kind, metric] : {std::pair{ICON_BIG, SM_CXICON}, std::pair{ICON_SMALL, SM_CXSMICON}}) {
+        const int size = GetSystemMetrics(metric);
+        if (auto icon = LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON, size, size, LR_DEFAULTCOLOR))
+            SendMessageW(window, WM_SETICON, kind, reinterpret_cast<LPARAM>(icon));
+    }
+    updater::cleanup();
+    updater::start(false);
     ShowWindow(window, show); MSG message{};
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+        if (message.message == WM_KEYDOWN && message.wParam == VK_F11 && GetAncestor(message.hwnd, GA_ROOT) == window) {
+            toggleFullscreen();
+            continue;
+        }
         const auto root = GetAncestor(message.hwnd, GA_ROOT);
         if (root && (root == window || root == flowWindow || root == mapWindow) && IsDialogMessageW(root, &message)) continue;
         TranslateMessage(&message);
