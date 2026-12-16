@@ -20,7 +20,10 @@ public:
         }
         std::vector<std::string> warnings;
     };
-    void start(SchematicPtr schematic, BlockPos origin, uint64_t revision);
+    // fullPlacement: count every position as still to place (the complete material list of the
+    // placement, independent of what is built or loaded) instead of comparing with the world.
+    void start(SchematicPtr schematic, BlockPos origin, uint64_t revision, bool fullPlacement = false);
+    bool fullPlacement() const { return full_; }
     bool step(const WorldSnapshot& world, std::size_t budget = 2048);
     void clear() { source_.reset(); result_ = {}; assemblies_.clear(); cursor_ = volume_ = 0; }
     bool active() const { return source_ && cursor_ < volume_; }
@@ -36,6 +39,7 @@ private:
     BlockPos origin_{};
     uint64_t revision_ = 0;
     std::size_t cursor_ = 0, volume_ = 0;
+    bool full_ = false;
     Result result_;
 };
 struct MaterialRequirement {

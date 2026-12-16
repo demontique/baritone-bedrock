@@ -149,9 +149,9 @@ void paintButton(const DRAWITEMSTRUCT& item) {
     const bool disabled = (item.itemState & ODS_DISABLED) != 0;
     const HWND parent = GetParent(item.hwndItem);
     const bool mainPanel = parent == window;
-    const bool stop = id == Stop || id == MapStop || id == UnloadBot || id == Clear;
+    const bool stop = id == Stop || id == MapStop || id == UnloadBot || id == Clear || id == GatherStop;
     const bool primary = id == Send || id == Go || id == Mine || id == Preview || id == BuildNow ||
-        id == TaskRun || id == FlowApply || id == MapGo;
+        id == TaskRun || id == FlowApply || id == MapGo || id == GatherAll;
     const bool toggle = id == ToggleBreak || id == TogglePlace;
     const std::wstring text = value(item.hwndItem);
     const bool toggleOn = toggle && text.size() >= 2 && text.compare(text.size() - 2, 2, L"ON") == 0;
@@ -179,7 +179,7 @@ void paintButton(const DRAWITEMSTRUCT& item) {
     auto label = item.rcItem;
     UINT flags = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
     if (nav) {
-        constexpr std::array<const wchar_t*, 5> symbols{L"\uE80F", L"\uE7B8", L"\uE9D9", L"\uE713", L"\uE756"};
+        constexpr std::array<const wchar_t*, 6> symbols{L"\uE80F", L"\uE7B8", L"\uE719", L"\uE9D9", L"\uE713", L"\uE756"};
         auto icon = label;
         icon.left += px(13);
         icon.right = icon.left + px(24);

@@ -739,6 +739,57 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         }
         throw CommandError("Usage: #animals list|breed|harvest");
     }});
+    manager.add({{"gather"}, "gather <chest> [chest...] [full|remaining] | list [full|remaining] | status | stop | exclude <item...> | include <item...> | excluded",
+        "Collect the materials of the loaded schematic and store them in registered chests", [&bot](const Args& args) {
+        auto& gather = bot.baritone().gather();
+        auto& excluded = baritone::Settings::get().gatherExclude;
+        const std::string action = args.empty() ? "status" : args[0];
+        if (action == "status" && args.size() <= 1) {
+            if (bot.gatherReading()) { chat::info("Reading the schematic's materials..."); return; }
+            if (gather.materials().empty()) { chat::info("No gather run yet. Load a schematic, register a chest with #storage add, then #gather <chest>"); return; }
+            chat::info(std::format("Gather {} - chests: {}", gather.phaseName(), gather.chests().empty() ? "" : gather.chests().front()));
+            for (const auto& m : gather.materials())
+                chat::info(std::format("{}: {}/{} ({})", m.item, std::min(gather.collected(m), m.required), m.required,
+                    baritone::GatherProcess::stateName(m.state)));
+            return;
+        }
+        if (action == "stop" && args.size() == 1) {
+            if (!gather.running() && !bot.gatherReading()) { chat::info("Gather is not running"); return; }
+            bot.cancelAll(); chat::info("Gather stopped; collected materials stay in the inventory and chests"); return;
+        }
+        if (action == "excluded" && args.size() == 1) {
+            if (excluded.empty()) { chat::info("No materials excluded"); return; }
+            std::string list; for (const auto& item : excluded) list += (list.empty() ? "" : ", ") + item;
+            chat::info("Excluded from #gather: " + list); return;
+        }
+        if (action == "exclude" || action == "include") {
+            if (args.size() < 2) throw CommandError("Usage: #gather " + action + " <item> [item...]");
+            for (std::size_t i = 1; i < args.size(); ++i) {
+                const auto item = baritone::BlockFilter::normalize(args[i]);
+                std::erase_if(excluded, [&](const std::string& entry) { return baritone::BlockFilter::normalize(entry) == item; });
+                if (action == "exclude") excluded.push_back(item);
+                gather.setExcluded(item, action == "exclude");
+                chat::info(std::format("{} {} #gather", item, action == "exclude" ? "excluded from" : "included in"));
+            }
+            bot.saveSettings();
+            return;
+        }
+        if (action == "list" && args.size() <= 2) {
+            const bool full = args.size() == 1 || args[1] != "remaining";
+            if (gather.running()) throw CommandError("Gather is running; #gather status shows its list");
+            try { bot.startSchematicGather({}, full, false); }
+            catch (const std::invalid_argument& error) { throw CommandError(error.what()); }
+            return;
+        }
+        std::vector<std::string> chests(args.begin(), args.end());
+        bool full = true;
+        if (chests.back() == "full" || chests.back() == "remaining") { full = chests.back() == "full"; chests.pop_back(); }
+        if (chests.empty()) throw CommandError("Usage: #gather <chest> [chest...] [full|remaining]");
+        bot.prepareTasks();
+        bot.cancelAll();
+        try { bot.startSchematicGather(std::move(chests), full); }
+        catch (const std::invalid_argument& error) { throw CommandError(error.what()); }
+    }});
     manager.add({{"survival"}, "survival <on|off|home x y z|threshold food health>", "Eat safe food, retreat from nearby hostiles and return home for supplies", [&bot](const Args& args) {
         auto& assistant = bot.baritone().survival();
         if (args.empty()) {

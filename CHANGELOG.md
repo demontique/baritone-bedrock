@@ -2,6 +2,32 @@
 
 All notable changes to Baritone Bedrock. Versions follow [semantic versioning](https://semver.org/).
 
+## 1.12.0
+
+Windows x64 release for **Minecraft Bedrock 26.70**, package `1.26.7101.0`.
+
+- New `#gather`: reads the complete material list of the loaded schematic (`full`, the default)
+  or only what is still missing from the placement in loaded chunks (`remaining`), then mines the
+  materials one by one. When the inventory is full (`gatherDepositAtFreeSlots`, 1 free slot) it
+  walks to the registered chest, deposits every schematic material, returns and keeps collecting.
+  Several chests can be given; the next one is used when one is full. Tools, armor, food and
+  `gatherKeepThrowaway` (64) throwaway blocks are never deposited; with `gatherDepositOther`
+  other mined blocks are stored too when the inventory would otherwise stay full. A material with
+  nothing collected for `gatherMaterialTimeoutMinutes` (15) is skipped. Only natural blocks with a
+  dependable drop are mined (ores, logs, cobblestone, dirt, sand, gravel, stones, terracotta...);
+  crafted blocks (planks, glass, bricks...) are listed as "Needs crafting".
+- Materials can be excluded with `#gather exclude <item>` / `#gather include <item>` (setting
+  `gatherExclude`, saved) or from the new **Gather** page of the control panel, which lists every
+  material with collected/needed counts and a checkbox. `#gather list` reads the list without
+  starting; `#gather status` and `#gather stop`.
+- New `autoEat` (on by default): when the food level drops below `autoEatBelow` (12: more than 4
+  hunger bars lost), the bot eats the most filling safe food in the hotbar until the bar is full,
+  then goes back to the previous slot. It works without `#survival on` and interrupts other
+  processes while eating. More foods are recognised (cooked rabbit, pumpkin pie, stews, cookies,
+  dried kelp, glow berries, potatoes).
+- The `#schematic` survey can count the whole placement regardless of what is built or loaded.
+- The reported version is now correct (1.11.2 still reported 1.11.1).
+
 ## 1.11.2
 
 Windows x64 release for **Minecraft Bedrock 26.70**, package `1.26.7101.0`.

@@ -2666,6 +2666,108 @@ TEST(survival_eats_until_full_and_restores_the_original_slot) {
     CHECK(!player.heldUse && player.selected == 5 && !bot.survival().isActive());
 }
 
+TEST(auto_eat_uses_hotbar_food_without_the_assistant) {
+    SettingsGuard settings;
+    Settings::get().autoEat = true; Settings::get().autoEatBelow = 12;
+    TestWorld world(1); world.floor(0, Blocks::get().stone);
+    test::TestPlayer player; player.hunger = 12; player.selected = 4; player.facing.pitch = -90;
+    player.inventory[20].name = "minecraft:cooked_beef"; player.inventory[20].count = 4;  // main inventory: ignored
+    player.inventory[2].name = "minecraft:bread"; player.inventory[2].count = 3;
+    Baritone bot(player, [](const std::string&, bool) {}); bot.tick(world.snapshot());
+    CHECK(!bot.survival().enabled());
+    CHECK(!bot.survival().isActive());  // 4 bars lost: not yet
+    player.hunger = 11;                 // more than 4 bars lost
+    CHECK(bot.survival().isActive());
+    bot.survival().onTick(false, true);
+    CHECK(player.heldUse && player.selected == 2);
+    player.hunger = 16; bot.survival().onTick(false, true);
+    CHECK(player.heldUse);              // keeps eating until full
+    player.hunger = 20; bot.survival().onTick(false, true);
+    CHECK(!player.heldUse && player.selected == 4 && !bot.survival().isActive());
+    Settings::get().autoEat = false; player.hunger = 5;
+    CHECK(!bot.survival().isActive());
+}
+
+TEST(auto_eat_ignores_food_outside_the_hotbar) {
+    SettingsGuard settings;
+    Settings::get().autoEat = true;
+    TestWorld world(1); world.floor(0, Blocks::get().stone);
+    test::TestPlayer player; player.hunger = 6;
+    player.inventory[30].name = "minecraft:bread"; player.inventory[30].count = 3;
+    Baritone bot(player, [](const std::string&, bool) {}); bot.tick(world.snapshot());
+    CHECK(!bot.survival().isActive());
+}
+
+TEST(gather_source_blocks_cover_natural_drops_only) {
+    CHECK(!GatherProcess::sourceBlocks("minecraft:cobblestone").empty());
+    CHECK(!GatherProcess::sourceBlocks("minecraft:oak_log").empty());
+    CHECK((GatherProcess::sourceBlocks("granite") == std::vector<std::string>{"granite"}));
+    CHECK(GatherProcess::sourceBlocks("minecraft:oak_planks").empty());
+    CHECK(GatherProcess::sourceBlocks("minecraft:glass").empty());
+    CHECK(GatherProcess::sourceBlocks("minecraft:stone_bricks").empty());
+}
+
+TEST(gather_plan_marks_exclusions_crafting_and_stored_materials) {
+    SettingsGuard settings;
+    Settings::get().gatherExclude = {"minecraft:sand"};
+    TestWorld world(1); world.floor(0, Blocks::get().stone);
+    test::TestPlayer player;
+    player.inventory[0].name = "minecraft:dirt"; player.inventory[0].count = 20; player.inventory[0].isBlock = true;
+    Baritone bot(player, [](const std::string&, bool) {}); bot.tick(world.snapshot());
+    bot.storage().addLocation("chest", {1, 1, 0});
+    bot.gather().start({{"minecraft:cobblestone", 10}, {"minecraft:oak_planks", 4}, {"minecraft:sand", 3}, {"minecraft:dirt", 16}}, {"chest"});
+    CHECK(bot.gather().isActive());
+    auto state = [&](const std::string& item) {
+        for (const auto& m : bot.gather().materials()) if (m.item == item) return m.state;
+        throw Failure{"missing material " + item};
+    };
+    CHECK(state("minecraft:cobblestone") == GatherProcess::State::Pending);
+    CHECK(state("minecraft:oak_planks") == GatherProcess::State::Unsupported);
+    CHECK(state("minecraft:sand") == GatherProcess::State::Excluded);
+    CHECK(state("minecraft:dirt") == GatherProcess::State::Done);
+    bot.gather().setExcluded("minecraft:sand", false);
+    CHECK(state("minecraft:sand") == GatherProcess::State::Pending);
+    bool rejected = false;
+    try { bot.gather().start({{"minecraft:cobblestone", 1}}, {"unknown"}); } catch (const std::invalid_argument&) { rejected = true; }
+    CHECK(rejected);
+    bot.cancelEverything(); CHECK(!bot.gather().isActive());
+}
+
+TEST(gather_deposits_materials_when_the_inventory_is_full_and_keeps_throwaway) {
+    SettingsGuard settings;
+    Settings::get().gatherKeepThrowaway = 64;
+    TestWorld world(1); world.floor(0, Blocks::get().stone);
+    test::TestPlayer player;
+    for (auto& slot : player.inventory) { slot.name = "minecraft:cobblestone"; slot.count = 64; slot.isBlock = true; }
+    for (int i = 0; i < 40; ++i) player.externalSlots.push_back({"container_items", i, false, {}});
+    Baritone bot(player, [](const std::string&, bool) {}); bot.tick(world.snapshot());
+    bot.storage().addLocation("chest", {1, 1, 0});
+    bot.gather().start({{"minecraft:cobblestone", 5000}}, {"chest"});
+    for (int i = 0; i < 4000 && (bot.storage().isActive() || bot.gather().phaseName() != "Gathering"); ++i) {
+        bot.gather().onTick(false, true);
+        if (bot.storage().isActive()) bot.storage().onTick(false, true);
+        if (!bot.gather().isActive()) break;
+    }
+    int stored = 0;
+    for (const auto& slot : player.externalSlots) if (slot.stack.name == "minecraft:cobblestone") stored += slot.stack.count;
+    CHECK_MSG(stored == 35 * 64, std::format("stored {}", stored));
+    CHECK(player.countItem("minecraft:cobblestone") == 64);
+    CHECK(bot.gather().materials().front().inChest == 35 * 64);
+    CHECK(bot.gather().collected(bot.gather().materials().front()) == 36 * 64);
+}
+
+TEST(schematic_survey_full_placement_ignores_built_blocks) {
+    TestWorld world(1);
+    world.set(0, 1, 0, Blocks::get().stone);
+    SchematicSurvey survey;
+    survey.start(std::make_shared<FillSchematic>(BlockPos{2, 1, 1}, DesiredBlock::block("minecraft:stone")), {0, 1, 0}, 1, true);
+    while (survey.active()) survey.step(*world.snapshot());
+    CHECK(survey.result().items.at("minecraft:stone") == 2 && survey.result().unknown == 0);
+    survey.start(std::make_shared<FillSchematic>(BlockPos{2, 1, 1}, DesiredBlock::block("minecraft:stone")), {0, 1, 0}, 2, false);
+    while (survey.active()) survey.step(*world.snapshot());
+    CHECK(survey.result().items.at("minecraft:stone") == 1);
+}
+
 TEST(survival_retreats_from_threats_and_stops_holding_on_disable) {
     TestWorld world(1); world.floor(0, Blocks::get().stone);
     test::TestPlayer player;

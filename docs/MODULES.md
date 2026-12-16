@@ -106,6 +106,40 @@ bound to a world/dimension. Failures stop following actions; `#why` shows recent
 concrete failure reasons. Crafting/smelting remain explicit workstation commands
 and are not checkpointed task kinds.
 
+## Gathering schematic materials
+
+Register the chest that receives the materials, load the schematic, then start:
+
+```
+#storage add materials 120 64 -40
+#schematic load house.mcstructure
+#gather materials
+```
+
+`#gather` reads the complete material list of the placement (`#gather materials remaining`
+counts only what is still missing in loaded chunks) and mines each material in turn. When the
+inventory is full it walks to the chest, deposits every schematic material, walks back and keeps
+going. Give several chests (`#gather chest1 chest2`) to continue in the next one when a chest is
+full. `#storage scan materials` beforehand lets it count what the chest already holds.
+
+Only natural blocks with a dependable drop are mined: ores, logs and stems, stone (as
+cobblestone), deepslate (cobbled), dirt, sand, gravel, granite/diorite/andesite, terracotta,
+netherrack, basalt, end stone, obsidian and similar. Crafted blocks (planks, glass, bricks, stairs,
+slabs...) are listed as needing crafting and skipped.
+
+Exclude materials with `#gather exclude oak_log cobblestone` (undo with `#gather include`), or
+untick them on the control panel's **Gather** page: "Read materials" fills the list, "Gather all"
+or "Only missing" starts. `#gather status` shows progress, `#gather stop` (or `#stop`) ends it.
+Tools, armor, food and `gatherKeepThrowaway` throwaway blocks stay in the inventory.
+
+## Eating
+
+`autoEat` (on by default) eats from the hotbar whenever the food level drops below
+`autoEatBelow` (12, i.e. more than 4 of the 10 hunger bars lost) and keeps eating until the bar is
+full. It picks the most filling safe food in the hotbar, looks down so the click cannot open a
+container, and switches back to the previous slot afterwards. It interrupts the current process
+while eating, including during manual play. `#set autoEat false` turns it off.
+
 ## Survival assistant
 
 `#survival on` enables safe-food eating, nearby-hostile retreat and supply/tool

@@ -1,4 +1,6 @@
 #pragma once
+#include <chrono>
+#include <string>
 #include "baritone/process/Process.h"
 namespace baritone {
 class SurvivalProcess : public Process {
@@ -15,6 +17,8 @@ public:
     void onLostControl() override;
     std::string displayName() const override { return "Survival: " + mode_; }
     int eatBelow = 16;
+    // Foods the assistant and autoEat accept (no rotten flesh, raw chicken, pufferfish...).
+    static bool isFood(const std::string& item);
     float retreatBelow = 8;
 private:
     bool enabled_ = false, eating_ = false, recovering_ = false;
@@ -24,6 +28,11 @@ private:
     GoalPtr escape_;
     std::vector<BlockPos> threats() const;
     bool needsSupplies() const;
+    // Settings autoEat: hungry, with food in the hotbar and not cooling down after a failure
+    bool wantsAutoEat() const;
+    int hotbarFoodSlot() const;
+    std::chrono::steady_clock::time_point autoEatRetry_{};
+    mutable bool warnedNoFood_ = false;
     void mode(std::string next);
 };
 }

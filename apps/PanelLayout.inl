@@ -7,10 +7,11 @@ constexpr int halfWidth = 411;
 constexpr int rightX = 665;
 constexpr unsigned navigation = 1 << 0;
 constexpr unsigned schematics = 1 << 1;
-constexpr unsigned workflows = 1 << 2;
-constexpr unsigned settingsPage = 1 << 3;
-constexpr unsigned console = 1 << 4;
-constexpr std::array<const wchar_t*, 5> pageNames{L"Dashboard", L"Build", L"Automation", L"Settings", L"Console"};
+constexpr unsigned gathering = 1 << 2;
+constexpr unsigned workflows = 1 << 3;
+constexpr unsigned settingsPage = 1 << 4;
+constexpr unsigned console = 1 << 5;
+constexpr std::array<const wchar_t*, 6> pageNames{L"Dashboard", L"Build", L"Gather", L"Automation", L"Settings", L"Console"};
 
 struct PageControl { HWND control; unsigned pages; };
 std::vector<PageControl> pageControls;
@@ -21,6 +22,85 @@ std::string lastLog;
 std::string field(std::string_view name) {
     const auto it = latestFields.find(std::string(name));
     return it == latestFields.end() ? std::string{} : it->second;
+}
+
+// ---- Gather page: the schematic's materials with a checkbox each (unticked = excluded) ----
+std::vector<std::string> gatherItems;           // rows of gatherList, full ids
+bool gatherListUpdating = false;
+std::map<std::string, std::pair<bool, ULONGLONG>> gatherPending;  // ticked state sent, when
+
+std::vector<std::string> splitField(const std::string& text, char separator) {
+    std::vector<std::string> out;
+    std::size_t start = 0;
+    while (start <= text.size()) {
+        const auto end = text.find(separator, start);
+        out.push_back(text.substr(start, end == std::string::npos ? std::string::npos : end - start));
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+    if (out.size() == 1 && out[0].empty()) out.clear();
+    return out;
+}
+
+std::wstring materialLabel(std::string item) {
+    if (item.starts_with("minecraft:")) item.erase(0, 10);
+    std::replace(item.begin(), item.end(), '_', ' ');
+    return wide(item);
+}
+
+void updateGatherList() {
+    if (!gatherList) return;
+    if (chestBox && GetWindowTextLengthW(chestBox) == 0 && !field("gather_chest").empty())
+        SetWindowTextW(chestBox, wide(splitField(field("gather_chest"), ',').front()).c_str());
+    struct Row { std::string item, required, collected, state; };
+    std::vector<Row> rows;
+    for (const auto& entry : splitField(field("gather_materials"), ';')) {
+        auto parts = splitField(entry, '|');
+        if (parts.size() == 4) rows.push_back({parts[0], parts[1], parts[2], parts[3]});
+    }
+    const auto excludedList = splitField(field("gather_exclude"), ',');
+    std::vector<std::string> items;
+    for (const auto& row : rows) items.push_back(row.item);
+    gatherListUpdating = true;
+    if (items != gatherItems) {
+        ListView_DeleteAllItems(gatherList);
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            auto label = materialLabel(rows[i].item);
+            LVITEMW item{}; item.mask = LVIF_TEXT; item.iItem = static_cast<int>(i); item.pszText = label.data();
+            ListView_InsertItem(gatherList, &item);
+        }
+        gatherItems = items;
+    }
+    const auto now = GetTickCount64();
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const int index = static_cast<int>(i);
+        auto collected = wide(rows[i].collected), required = wide(rows[i].required), state = wide(rows[i].state);
+        ListView_SetItemText(gatherList, index, 1, collected.data());
+        ListView_SetItemText(gatherList, index, 2, required.data());
+        ListView_SetItemText(gatherList, index, 3, state.data());
+        bool ticked = std::ranges::find(excludedList, rows[i].item) == excludedList.end();
+        if (auto pending = gatherPending.find(rows[i].item); pending != gatherPending.end()) {
+            if (pending->second.first == ticked || now - pending->second.second > 6000) gatherPending.erase(pending);
+            else ticked = pending->second.first;  // the bot has not reported the change yet
+        }
+        if ((ListView_GetCheckState(gatherList, index) != 0) != ticked) ListView_SetCheckState(gatherList, index, ticked);
+    }
+    gatherListUpdating = false;
+}
+
+bool gatherNotify(const NMHDR& header) {
+    if (header.hwndFrom != gatherList || header.code != LVN_ITEMCHANGED) return false;
+    const auto& change = reinterpret_cast<const NMLISTVIEW&>(header);
+    if (gatherListUpdating || !(change.uChanged & LVIF_STATE) || change.iItem < 0 ||
+        static_cast<std::size_t>(change.iItem) >= gatherItems.size()) return true;
+    // the checkbox is the state image: 1 unticked, 2 ticked (0 while the row is created)
+    const auto before = change.uOldState & LVIS_STATEIMAGEMASK, after = change.uNewState & LVIS_STATEIMAGEMASK;
+    if (!before || before == after) return true;
+    const bool ticked = ListView_GetCheckState(gatherList, change.iItem) != 0;
+    const auto& item = gatherItems[static_cast<std::size_t>(change.iItem)];
+    gatherPending[item] = {ticked, GetTickCount64()};
+    send(std::string("#gather ") + (ticked ? "include " : "exclude ") + item);
+    return true;
 }
 
 void updateLog(const std::string& tail) {
@@ -144,6 +224,34 @@ void createControls() {
     panelButton(schematics, L"Build guide", 685, 400, 179, ManualBuild);
     panelButton(schematics, L"Export 3D view", 873, 400, 183, TexturedPreview);
     panelButton(schematics, L"Technical audit", 685, 444, 371, TechnicalAudit);
+
+    // Gather page.
+    chestBox = panelEdit(gathering, L"", 258, 264, 200, L"Chest name");
+    panelButton(gathering, L"Read materials", 468, 264, 140, GatherRead);
+    panelButton(gathering, L"Gather all", 618, 264, 120, GatherAll);
+    panelButton(gathering, L"Only missing", 746, 264, 112, GatherMissing);
+    panelButton(gathering, L"Scan chest", 866, 264, 92, GatherScan);
+    panelButton(gathering, L"Stop", 966, 264, 90, GatherStop);
+    panelButton(gathering, L"Include all", 936, 342, 120, GatherIncludeAll, 28);
+    {
+        INITCOMMONCONTROLSEX common{sizeof(common), ICC_LISTVIEW_CLASSES};
+        InitCommonControlsEx(&common);
+        gatherList = control(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_TABSTOP,
+            258, 378, 798, 192, GatherListId);
+        ListView_SetExtendedListViewStyle(gatherList, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+        SetWindowTheme(gatherList, L"DarkMode_Explorer", nullptr);
+        if (auto header = ListView_GetHeader(gatherList)) SetWindowTheme(header, L"DarkMode_ItemsView", nullptr);
+        ListView_SetBkColor(gatherList, surface);
+        ListView_SetTextBkColor(gatherList, surface);
+        ListView_SetTextColor(gatherList, foreground);
+        const std::array<std::pair<const wchar_t*, int>, 4> columns{{{L"Material", 330}, {L"Collected", 130}, {L"Needed", 130}, {L"Status", 180}}};
+        for (std::size_t i = 0; i < columns.size(); ++i) {
+            LVCOLUMNW column{}; column.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM;
+            column.pszText = const_cast<wchar_t*>(columns[i].first); column.cx = px(columns[i].second); column.iSubItem = static_cast<int>(i);
+            ListView_InsertColumn(gatherList, static_cast<int>(i), &column);
+        }
+        pageControls.push_back({gatherList, gathering});
+    }
 
     // Automation page.
     panelButton(workflows, L"Run queue", 258, 264, 180, TaskRun);
@@ -286,6 +394,27 @@ void paintPanel(HWND hwnd) {
         if (!hint.empty()) loaded = hint;
         if (loaded.empty()) loaded = "No schematic loaded";
         drawText(dc, wide(loaded), rect(390, 542, 660, 24), boldFont, foreground);
+    }
+    if (selectedPage == GatherPage) {
+        card(contentX, 196, contentWidth, 124);
+        heading(L"GATHER SCHEMATIC MATERIALS", 258, 212, 500);
+        label(L"CHEST · register it first with #storage add <name> x y z", 258, 240, 798);
+        const auto state = field("gather_state");
+        const auto rows = splitField(field("gather_materials"), ';');
+        int done = 0, craft = 0, excluded = 0;
+        for (const auto& row : rows) {
+            const auto parts = splitField(row, '|');
+            if (parts.size() != 4) continue;
+            done += parts[3] == "Done"; craft += parts[3] == "Needs crafting"; excluded += parts[3] == "Excluded";
+        }
+        std::wstring summary = state.empty() ? L"Load a schematic on the Build page, then read its materials."
+            : wide(state) + L" · " + std::to_wstring(done) + L"/" + std::to_wstring(rows.size()) + L" materials done";
+        if (craft) summary += L" · " + std::to_wstring(craft) + L" need crafting";
+        if (excluded) summary += L" · " + std::to_wstring(excluded) + L" excluded";
+        drawText(dc, summary, rect(258, 288, 798, 22), boldFont, foreground);
+        card(contentX, 332, contentWidth, 248);
+        heading(L"MATERIALS · UNTICK TO EXCLUDE", 258, 346, 500);
+        label(L"Full inventory → chest → keep collecting. Crafted blocks are listed, not gathered.", 520, 346, 400);
     }
     if (selectedPage == WorkflowsPage) {
         card(contentX, 196, contentWidth, 240);

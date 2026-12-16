@@ -76,6 +76,11 @@ public:
     void startPathPreview(baritone::BlockPos start, baritone::GoalPtr goal);
     void clearPathPreview();
     void startSchematicSurvey(bool materials);
+    // #gather: read the placement's materials (full: the whole placement; otherwise what is
+    // still missing in loaded chunks) in the background, then collect them into the chests.
+    // run=false only lists the materials (control panel checklist, #gather list).
+    void startSchematicGather(std::vector<std::string> chests, bool full, bool run = true);
+    bool gatherReading() const { return gatherPending_; }
     const baritone::SchematicSurvey& schematicSurvey() const { return survey_; }
     void setBuildAssistance(bool enabled) { assistEnabled_=enabled; assistHint_.reset(); }
     bool buildAssistanceEnabled() const { return assistEnabled_; }
@@ -206,6 +211,8 @@ private:
     bool assistEnabled_ = false;
     std::optional<baritone::BuildHint> assistHint_;
     bool surveyMaterials_ = false, surveyReport_ = false;
+    bool gatherPending_ = false, gatherRun_ = false;
+    std::vector<std::string> gatherChests_;
     std::string protectionKey_;
     baritone::TaskQueue tasks_;
     baritone::Workflow workflow_;

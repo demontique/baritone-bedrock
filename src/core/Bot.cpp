@@ -98,7 +98,7 @@ void Bot::cancelAll() {
     miningActive_ = miningStarted_ = miningChecking_ = false;
     if (!dispatchingTask_) { tasks_.pause(); saveTasks(); workflow_.pause(); saveWorkflow(); }
     if (!dispatchingTask_ && baritone_) baritone_->survival().setEnabled(false);
-    survey_.clear(); surveyReport_ = false;
+    survey_.clear(); surveyReport_ = false; gatherPending_ = false;
     quarryActive_ = false;
     quarryChecking_ = false; quarryVerification_.clear();
     quarryUnloading_ = false;
@@ -260,8 +260,21 @@ void Bot::startSchematicSurvey(bool materials) {
     if (schematicLoading()) throw std::invalid_argument("Wait for the schematic to finish loading");
     if (!player_.valid() || !schematics_.loaded()) throw std::invalid_argument("Enter a world and load a schematic first");
     survey_.start(schematics_.schematic(), schematics_.origin(), schematics_.revision());
-    surveyMaterials_ = materials; surveyReport_ = true;
+    surveyMaterials_ = materials; surveyReport_ = true; gatherPending_ = false;
     chat::info("Comparing the placement with loaded blocks in the background across ticks");
+}
+
+void Bot::startSchematicGather(std::vector<std::string> chests, bool full, bool run) {
+    if (schematicLoading()) throw std::invalid_argument("Wait for the schematic to finish loading");
+    if (!player_.valid() || !schematics_.loaded()) throw std::invalid_argument("Enter a world and load a schematic first (#schematic load <file>)");
+    if (run && chests.empty()) throw std::invalid_argument("Name the chest to store materials in: #gather <chest>");
+    for (const auto& chest : chests)
+        if (!baritone_->storage().locations().contains(chest))
+            throw std::invalid_argument("Unknown storage location '" + chest + "'; register it with #storage add " + chest + " x y z");
+    survey_.start(schematics_.schematic(), schematics_.origin(), schematics_.revision(), full);
+    surveyMaterials_ = false; surveyReport_ = true;
+    gatherPending_ = true; gatherRun_ = run; gatherChests_ = std::move(chests);
+    chat::info(full ? "Reading the complete material list of the placement" : "Reading the materials still missing from the placement (loaded chunks)");
 }
 
 std::filesystem::path Bot::worldDataPath(const std::string& category, bool perDimension) const {
@@ -470,9 +483,26 @@ void Bot::onTick(void* level) {
 
     if (surveyReport_) {
         if (!schematics_.loaded() || survey_.revision() != schematics_.revision()) {
-            survey_.clear(); surveyReport_ = false;
+            survey_.clear(); surveyReport_ = false; gatherPending_ = false;
             chat::info("Schematic comparison cancelled because the placement changed");
-        } else if (survey_.step(*tracker.snapshot())) {
+        } else if (survey_.step(*tracker.snapshot()) && gatherPending_) {
+            surveyReport_ = false; gatherPending_ = false;
+            const auto& result = survey_.result();
+            for (const auto& warning : result.warnings) chat::error("Material note: " + warning);
+            if (!survey_.fullPlacement() && result.unknown)
+                chat::error(std::format("{} positions are in unloaded chunks and not counted; #gather <chest> full counts the whole placement", result.unknown));
+            uint64_t total = 0;
+            for (const auto& [item, count] : result.items) total += count;
+            chat::info(std::format("Schematic materials: {} items of {} kinds", total, result.items.size()));
+            try {
+                if (gatherRun_) baritone_->gather().start(result.items, gatherChests_);
+                else {
+                    baritone_->gather().plan(result.items, gatherChests_);
+                    chat::info("Material list ready: exclude materials with #gather exclude <item> (or untick them in the control panel), then #gather <chest>");
+                }
+            }
+            catch (const std::exception& error) { chat::error(std::string("Cannot gather: ") + error.what()); }
+        } else if (!gatherPending_ && survey_.ready()) {
             surveyReport_ = false;
             const auto& result = survey_.result();
             chat::info(std::format("Verification: {} matching, {} missing, {} wrong, {} extra, {} unknown, {} ignored",
@@ -539,6 +569,17 @@ void Bot::onTick(void* level) {
             process ? process->displayName() : "Idle", tasks_.running() ? "Running" : "Paused", tasks_.currentIndex(), tasks_.tasks().size(),
             baritone::Settings::get().allowBreak ? "true" : "false", baritone::Settings::get().allowPlace ? "true" : "false");
         status += "world_key=" + worldKey_ + "\n";
+        {
+            const auto& gather = baritone_->gather();
+            auto join = [](const auto& list) { std::string out; for (const auto& s : list) out += (out.empty() ? "" : ",") + s; return out; };
+            status += "gather_exclude=" + join(baritone::Settings::get().gatherExclude) + "\n";
+            if (gatherPending_) status += "gather_state=Reading schematic\n";
+            else if (!gather.materials().empty()) {
+                auto materials = gather.statusMaterials();
+                if (materials.size() > 9000) materials.resize(materials.rfind(';', 9000));  // the panel reads 16 KB
+                status += std::format("gather_state={}\ngather_chest={}\ngather_materials={}\n", gather.phaseName(), join(gather.chests()), materials);
+            }
+        }
         if (schematics_.loaded()) status += std::format("schematic={}\norigin={}\n", schematics_.name(), schematics_.origin());
         if(assistEnabled_)status+="build_assistance="+(assistHint_?std::format("{} at {}: {}",assistHint_->item,assistHint_->position,assistHint_->guidance):std::string("No supported missing block nearby"))+"\n";
         if (!workflowFile_.empty()) { auto path = workflowFile_.u8string(); status += "workflow_file=" + std::string(path.begin(), path.end()) + "\n"; }

@@ -73,6 +73,9 @@ withdraws supplies and recovers it in Survival. See [portable shulker setup](WIN
 | `#tunnel <height> <width> <depth>` | Clear a box of that size in front of you, using the builder. |
 | `#blacklist` | During `#goto <block>` or `#mine`: ignore the closest target. |
 | `#find <block> [block...]` | List the known positions of these blocks. |
+| `#gather <chest> [chest...] [full\|remaining]` | Collect the loaded schematic's materials and store them in registered chests, emptying the inventory there whenever it is full. See [gathering](MODULES.md#gathering-schematic-materials). |
+| `#gather list [full\|remaining]` / `#gather status` / `#gather stop` | Read the material list without starting / show progress / stop. |
+| `#gather exclude <item...>` / `#gather include <item...>` / `#gather excluded` | Skip materials (saved in `gatherExclude`; also from the control panel's Gather page). |
 
 `#mine` understands ore families:
 

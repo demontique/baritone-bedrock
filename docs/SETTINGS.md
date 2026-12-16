@@ -18,7 +18,7 @@ Usage in the chat:
 
 Lists are written comma-separated (`#set blocksToAvoid minecraft:magma,minecraft:cactus`), colors as `r,g,b`. Changed settings are saved to `%LOCALAPPDATA%\BaritoneBedrock\settings.txt` and loaded again on the next injection.
 
-258 settings.
+265 settings.
 
 | Setting | Type | Default | Description |
 |---|---|---|---|
@@ -49,6 +49,13 @@ Lists are written comma-separated (`#set blocksToAvoid minecraft:magma,minecraft
 | `autoToolCrosshair` | boolean | `true` | When you mine by hand, hold the hotbar tool that breaks the block under the crosshair fastest |
 | `autoToolCrosshairOnLook` | boolean | `false` | autoToolCrosshair switches as soon as the crosshair is on a block, without holding attack |
 | `autoToolCrosshairSwitchBack` | boolean | `true` | autoToolCrosshair goes back to the slot you held before once you stop mining |
+| `autoEat` | boolean | `true` | Eat from the hotbar whenever the food level drops below autoEatBelow, until full (works without #survival on) |
+| `autoEatBelow` | integer | `12` | autoEat starts below this food level (20 = full; 12 = more than 4 hunger bars lost) |
+| `gatherExclude` | block list | *(empty)* | Schematic materials #gather never collects (also set from the control panel) |
+| `gatherDepositAtFreeSlots` | integer | `1` | #gather goes to its chest when this many or fewer inventory slots are free |
+| `gatherDepositOther` | boolean | `true` | When the inventory is still full after depositing materials, #gather also deposits other blocks and items (keeps tools, armor, food and throwaway blocks) |
+| `gatherKeepThrowaway` | integer | `64` | Throwaway blocks (acceptableThrowawayItems) #gather keeps for pillaring and bridging |
+| `gatherMaterialTimeoutMinutes` | integer | `15` | #gather skips a material after this many minutes without collecting any |
 | `blockPlacementPenalty` | decimal | `20.0` | Extra cost of placing a block, in ticks |
 | `blockBreakAdditionalPenalty` | decimal | `2.0` | Extra cost of breaking a block, in ticks |
 | `jumpPenalty` | decimal | `2.0` | Extra cost of a jump, in ticks |

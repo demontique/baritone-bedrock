@@ -11,6 +11,7 @@
 #include "baritone/process/ExploreProcess.h"
 #include "baritone/process/FarmProcess.h"
 #include "baritone/process/FollowProcess.h"
+#include "baritone/process/GatherProcess.h"
 #include "baritone/process/GetToBlockProcess.h"
 #include "baritone/process/MineProcess.h"
 #include "baritone/process/PathingControlManager.h"
@@ -83,6 +84,7 @@ public:
     LoadoutProcess& loadout() { return loadout_; }
     LoadoutStore& loadouts() { return loadouts_; }
     LogisticsProcess& logistics() { return logistics_; }
+    GatherProcess& gather() { return gather_; }
     ConstructionProcess& construction() { return construction_; }
     ToolMaintenanceProcess& maintenance() { return maintenance_; }
     ActionHistory& history() { return history_; }
@@ -134,6 +136,7 @@ private:
     FurnacePoolProcess workshop_;
     LoadoutProcess loadout_;
     LogisticsProcess logistics_;
+    GatherProcess gather_;
     ConstructionProcess construction_;
     ToolMaintenanceProcess maintenance_;
     ActionHistory history_;

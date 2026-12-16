@@ -5,13 +5,13 @@
 #include "baritone/cache/WorldScanner.h"
 
 namespace baritone {
-void SchematicSurvey::start(SchematicPtr schematic, BlockPos origin, uint64_t revision) {
+void SchematicSurvey::start(SchematicPtr schematic, BlockPos origin, uint64_t revision, bool fullPlacement) {
     if (!schematic) throw std::invalid_argument("No schematic loaded");
     auto size = schematic->size();
     const auto volume = schematicVolume(size);
     for (auto [p, n] : {std::pair{origin.x, size.x}, {origin.y, size.y}, {origin.z, size.z}})
         if (int64_t(p) + n - 1 > INT32_MAX) throw std::invalid_argument("Placement coordinates overflow");
-    clear(); source_ = std::move(schematic); origin_ = origin; revision_ = revision; volume_ = volume;
+    clear(); source_ = std::move(schematic); origin_ = origin; revision_ = revision; volume_ = volume; full_ = fullPlacement;
 }
 void SchematicSurvey::need(const DesiredBlock& desired, BlockPos local) {
     auto state = [&](std::string_view key) -> std::string_view {
@@ -61,9 +61,10 @@ bool SchematicSurvey::step(const WorldSnapshot& world, std::size_t budget) {
         auto i = cursor_++;
         int z = int(i % size.z), y = int((i / size.z) % size.y), x = int(i / (std::size_t(size.y) * size.z));
         BlockPos p = origin_.offset(x, y, z);
-        auto chunk = world.chunk(p.x >> 4, p.z >> 4);
-        bool loaded = chunk && p.y >= world.minY() && p.y < world.maxY();
-        const auto& current = BlockRegistry::get().props(loaded ? chunk->get(p.x & 15, p.y, p.z & 15) : kAir);
+        decltype(world.chunk(0, 0)) chunk{};
+        if (!full_) chunk = world.chunk(p.x >> 4, p.z >> 4);
+        bool loaded = full_ || (chunk && p.y >= world.minY() && p.y < world.maxY());
+        const auto& current = BlockRegistry::get().props(chunk && loaded ? chunk->get(p.x & 15, p.y, p.z & 15) : kAir);
         const auto desired = source_->desired(x, y, z, current);
         if (desired.kind == DesiredBlock::Kind::Any) { ++result_.ignored; continue; }
         SchematicWorkspace::Difference difference;

@@ -23,7 +23,7 @@
 #include "baritone/utils/CommandLine.h"
 
 namespace {
-HWND window, logBox, commandBox, xBox, yBox, zBox, itemBox, countBox, fileBox, waitBox;
+HWND window, logBox, commandBox, xBox, yBox, zBox, itemBox, countBox, fileBox, waitBox, chestBox, gatherList;
 DWORD minecraftPid = 0;
 std::future<std::string> statusJob, commandJob;
 std::deque<std::string> commands;
@@ -32,13 +32,14 @@ std::vector<std::string> commandHistory;
 int commandHistoryCursor = -1;
 enum Id { Send = 100, Stop, Pause, Resume, Go, Mine, Browse, Preview, Verify, Requirements, Repair, Clear,
     Rotate0, Rotate90, Rotate180, Rotate270, MirrorX, MirrorNone, AddGoal, AddMine, AddBuild, AddWait, TaskRun, TaskPause, TaskList, Why, Doctor, WorkflowEditor, TexturedPreview, ExportReport, ManualBuild, TechnicalAudit, WorldMap,
-    NavigationPage = 200, SchematicsPage, WorkflowsPage, SettingsPage, ConsolePage, FlowApply = 600, MapGo = 750, MapStop,
+    NavigationPage = 200, SchematicsPage, GatherPage, WorkflowsPage, SettingsPage, ConsolePage, FlowApply = 600, MapGo = 750, MapStop,
     PresetWood = 800, PresetDiamond, PresetIron, PresetCoal, PresetStone,
     DirPlusX, DirMinusX, DirPlusZ, DirMinusZ,
     QuickExplore, QuickFarm, QuickSurface, QuickAxis, QuickTunnel, FollowGo, FlyGo, GoToBlock,
     ToggleBreak, TogglePlace, ToggleFreeLook, ToggleLogMovement, ToggleChunkCache, ToggleElytraJump,
     SettingsList, SettingsReset, SettingsSave, UnloadBot, BuildNow,
-    ChipHelp, ChipDebug, ChipInv, ChipStop, LogClear, ToggleFluidsPlace };
+    ChipHelp, ChipDebug, ChipInv, ChipStop, LogClear, ToggleFluidsPlace,
+    GatherAll = 900, GatherMissing, GatherStop, GatherScan, GatherRead, GatherIncludeAll, GatherListId };
 std::string panelMessage;
 std::wstring wide(const std::string& text) {
     int n = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
@@ -147,6 +148,22 @@ void action(int id) {
         case UnloadBot: send("#unload"); break;
         case ChipHelp: send("#help"); break; case ChipDebug: send("#debug"); break; case ChipInv: send("#inv all"); break; case ChipStop: send("#stop"); break;
         case LogClear: SetWindowTextW(logBox, L""); break;
+        case GatherRead: send("#gather list full"); break;
+        case GatherAll: case GatherMissing: {
+            const auto chest = utf8(value(chestBox));
+            if (chest.empty()) { panelMessage = "Enter the name of a chest registered with #storage add"; InvalidateRect(window, nullptr, FALSE); break; }
+            send("#gather " + quoted(chestBox) + (id == GatherAll ? " full" : " remaining")); break;
+        }
+        case GatherScan: {
+            if (value(chestBox).empty()) { panelMessage = "Enter the chest name first"; InvalidateRect(window, nullptr, FALSE); break; }
+            send("#storage scan " + quoted(chestBox)); break;
+        }
+        case GatherStop: send("#gather stop"); break;
+        case GatherIncludeAll: {
+            const auto excluded = field("gather_exclude");
+            if (!excluded.empty()) { auto items = excluded; std::replace(items.begin(), items.end(), ',', ' '); send("#gather include " + items); }
+            break;
+        }
     }
     if (id >= PresetWood && id <= PresetStone) {
         static constexpr std::array<const char*, 5> presets{"wood", "diamond", "iron", "coal", "stone"};
@@ -166,7 +183,8 @@ void refresh() {
             fields[line.substr(0, separator)] = line.substr(separator + 1);
         }
         constexpr std::array visibleFields{"connection", "version", "world", "dimension", "position",
-            "queue", "queue_progress", "activity", "latest", "schematic", "build_assistance", "allowBreak", "allowPlace", "production"};
+            "queue", "queue_progress", "activity", "latest", "schematic", "build_assistance", "allowBreak", "allowPlace", "production",
+            "gather_state", "gather_chest", "gather_materials", "gather_exclude"};
         const bool changed = std::any_of(visibleFields.begin(), visibleFields.end(), [&](const char* key) {
             return fields[key] != field(key);
         });
@@ -174,6 +192,7 @@ void refresh() {
         if (changed) {
             if (breakToggleBtn) SetWindowTextW(breakToggleBtn, field("allowBreak") == "true" ? L"Breaking  ON" : L"Breaking  OFF");
             if (placeToggleBtn) SetWindowTextW(placeToggleBtn, field("allowPlace") == "true" ? L"Placing  ON" : L"Placing  OFF");
+            updateGatherList();
             InvalidateRect(window, nullptr, FALSE);
         }
     }
@@ -206,6 +225,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpara
         return 0;
     }
     if (message == WM_TIMER) { refresh(); return 0; }
+    if (message == WM_NOTIFY && gatherNotify(*reinterpret_cast<NMHDR*>(lparam))) return 0;
     if (message == WM_DESTROY) { KillTimer(hwnd, 1); PostQuitMessage(0); return 0; }
     return DefWindowProcW(hwnd, message, wparam, lparam);
 }

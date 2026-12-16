@@ -54,6 +54,13 @@ struct Color {
     X(bool, autoToolCrosshair, true, "When you mine by hand, hold the hotbar tool that breaks the block under the crosshair fastest") \
     X(bool, autoToolCrosshairOnLook, false, "autoToolCrosshair switches as soon as the crosshair is on a block, without holding attack") \
     X(bool, autoToolCrosshairSwitchBack, true, "autoToolCrosshair goes back to the slot you held before once you stop mining") \
+    X(bool, autoEat, true, "Eat from the hotbar whenever the food level drops below autoEatBelow, until full (works without #survival on)") \
+    X(int, autoEatBelow, 12, "autoEat starts below this food level (20 = full; 12 = more than 4 hunger bars lost)") \
+    X(BlockList, gatherExclude, BlockList(), "Schematic materials #gather never collects (also set from the control panel)") \
+    X(int, gatherDepositAtFreeSlots, 1, "#gather goes to its chest when this many or fewer inventory slots are free") \
+    X(bool, gatherDepositOther, true, "When the inventory is still full after depositing materials, #gather also deposits other blocks and items (keeps tools, armor, food and throwaway blocks)") \
+    X(int, gatherKeepThrowaway, 64, "Throwaway blocks (acceptableThrowawayItems) #gather keeps for pillaring and bridging") \
+    X(int, gatherMaterialTimeoutMinutes, 15, "#gather skips a material after this many minutes without collecting any") \
     X(double, blockPlacementPenalty, 20.0, "Extra cost of placing a block, in ticks")                                 \
     X(double, blockBreakAdditionalPenalty, 2.0, "Extra cost of breaking a block, in ticks")                           \
     X(double, jumpPenalty, 2.0, "Extra cost of a jump, in ticks")                                                     \
