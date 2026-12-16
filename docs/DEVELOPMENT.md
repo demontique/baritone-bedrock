@@ -49,6 +49,16 @@ Each Minecraft update moves functions and may change class layouts.
 4. **EnTT**: if components are no longer found, the game may use another EnTT revision; update the pinned commit in `cmake/Dependencies.cmake`.
 5. Run the tests and a few in-game checks (`#goto`, `#mine`, `#build`, `#elytra`), then update the version in the README.
 
+## Reverse engineering notes (26.70 hotfix, 1.26.7101.0)
+
+Hotfix of 26.70. `sigcheck.py` finds all 27 signatures unchanged and unique. The dump has no
+RTTI names, so the fixed references were relocated by structure: the controller vtables keep
+their 7003 spacing (crafting/anvil/grindstone all moved `+0x28230`, their slot handlers
+`+0x25A30`), the scene pop is slot 26 of the vtable at `0x10338F20` (prefix unchanged), and the
+`ItemStack` vtable is the `lea` after 197 calls to `ItemStackBase::ItemStackBase(const&)`; exactly
+one `.data` object with that vtable and zeroed fields remains (`0x13A0E600`). `profilecheck.py`
+passes 11/11.
+
 ## Reverse engineering notes (26.70)
 
 Windows package `1.26.7003.0`. All 27 signatures were re-derived against the

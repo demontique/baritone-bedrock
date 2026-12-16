@@ -390,6 +390,19 @@ void PathRenderer::render(sdk::LevelRenderer* renderer, sdk::ScreenContext* scre
             widen(lines, 0, s.goalRenderLineWidthPixels);
             depthMode(lines, 0, s.renderGoalIgnoreDepth);
         }
+        // ours: what the process in control is going for (ores, the #goto block, crops, logs)
+        if (s.renderTargetedBlocks && !f.targeted.empty()) {
+            const std::size_t start = lines.size();
+            const auto now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            const float pulse = 0.55f + 0.3f * static_cast<float>(std::sin(now * 4.0));
+            for (const BlockPos& p : f.targeted) {
+                if (f.breaking && p == *f.breaking) continue;  // drawn as the block being mined
+                addBlockBox(lines, p, color(s.colorTargetedBlocks, pulse), 0.01);
+            }
+            addBlockBox(lines, f.targeted.front(), color(s.colorTargetedBlocks, 0.9f), 0.03);
+            widen(lines, start, 2.0);
+            depthMode(lines, start, s.renderTargetedBlocksIgnoreDepth);
+        }
         const std::size_t pathLines = lines.size();
         if (s.renderPath) {
             if (s.renderSelectionBoxes) {

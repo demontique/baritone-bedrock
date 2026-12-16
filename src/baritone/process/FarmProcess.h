@@ -27,6 +27,7 @@ public:
         scan_.wait();
     }
     std::string displayName() const override { return "Farming"; }
+    std::vector<BlockPos> targetedBlocks() const override { return locations_.value_or(std::vector<BlockPos>{}); }
     void shutdown() { scan_.wait(); }
 
     static bool isPlantable(const std::string& item);

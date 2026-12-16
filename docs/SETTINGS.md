@@ -18,7 +18,7 @@ Usage in the chat:
 
 Lists are written comma-separated (`#set blocksToAvoid minecraft:magma,minecraft:cactus`), colors as `r,g,b`. Changed settings are saved to `%LOCALAPPDATA%\BaritoneBedrock\settings.txt` and loaded again on the next injection.
 
-251 settings.
+258 settings.
 
 | Setting | Type | Default | Description |
 |---|---|---|---|
@@ -46,6 +46,9 @@ Lists are written comma-separated (`#set blocksToAvoid minecraft:magma,minecraft
 | `allowFallIntoLava` | boolean | `false` | Allow falling into lava (fire resistance) |
 | `assumeExternalAutoTool` | boolean | `false` | Do not switch tools: another mod does it |
 | `autoTool` | boolean | `true` | Switch to the best tool when breaking blocks |
+| `autoToolCrosshair` | boolean | `true` | When you mine by hand, hold the hotbar tool that breaks the block under the crosshair fastest |
+| `autoToolCrosshairOnLook` | boolean | `false` | autoToolCrosshair switches as soon as the crosshair is on a block, without holding attack |
+| `autoToolCrosshairSwitchBack` | boolean | `true` | autoToolCrosshair goes back to the slot you held before once you stop mining |
 | `blockPlacementPenalty` | decimal | `20.0` | Extra cost of placing a block, in ticks |
 | `blockBreakAdditionalPenalty` | decimal | `2.0` | Extra cost of breaking a block, in ticks |
 | `jumpPenalty` | decimal | `2.0` | Extra cost of a jump, in ticks |
@@ -172,6 +175,9 @@ Lists are written comma-separated (`#set blocksToAvoid minecraft:magma,minecraft
 | `renderGoalIgnoreDepth` | boolean | `true` | Render the goal through blocks |
 | `renderGoalXZBeacon` | boolean | `false` | Render X/Z goals as a beacon beam |
 | `renderSelectionBoxesIgnoreDepth` | boolean | `true` | Render the blocks to break/place/walk into through blocks |
+| `renderTargetedBlocks` | boolean | `true` | Highlight the blocks the current process is going for (#mine ores, #goto block, farm crops, tree logs) |
+| `renderTargetedBlocksIgnoreDepth` | boolean | `true` | Render the targeted blocks through other blocks |
+| `targetedBlocksRenderLimit` | integer | `64` | Most targeted blocks highlighted at once (the closest ones) |
 | `renderPathIgnoreDepth` | boolean | `true` | Render the path through blocks |
 | `pathRenderLineWidthPixels` | decimal | `5.0` | Line width of the path, in pixels |
 | `goalRenderLineWidthPixels` | decimal | `3.0` | Line width of the goal, in pixels |
@@ -235,6 +241,7 @@ Lists are written comma-separated (`#set blocksToAvoid minecraft:magma,minecraft
 | `colorBlocksToBreak` | color (r,g,b) | `255,0,0` | Color of the blocks to break |
 | `colorBlocksToPlace` | color (r,g,b) | `0,255,0` | Color of the blocks to place |
 | `colorBlocksToWalkInto` | color (r,g,b) | `255,0,255` | Color of the blocks to walk into |
+| `colorTargetedBlocks` | color (r,g,b) | `255,170,0` | Color of the targeted blocks (renderTargetedBlocks) |
 | `colorBestPathSoFar` | color (r,g,b) | `0,0,255` | Color of the best path so far |
 | `colorMostRecentConsidered` | color (r,g,b) | `0,255,255` | Color of the most recently considered path |
 | `colorGoalBox` | color (r,g,b) | `0,255,0` | Color of the goal |

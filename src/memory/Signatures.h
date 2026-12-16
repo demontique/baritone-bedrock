@@ -3,7 +3,7 @@
 #include <span>
 #include <string_view>
 
-// Byte patterns verified against Minecraft package 1.26.7003.0. Use tools/sigcheck.py
+// Byte patterns verified against Minecraft package 1.26.7101.0. Use tools/sigcheck.py
 // to verify uniqueness against an unmapped dump. Updates also require checking object
 // layouts, vtables and calling conventions in sdk/, and core/GameVersion.cpp.
 namespace sigs {

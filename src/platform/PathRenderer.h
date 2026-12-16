@@ -37,6 +37,7 @@ public:
         std::size_t pathPosition = 0;                        // drawn from 3 movements before it
         std::vector<baritone::BlockPos> mostRecent;           // colorMostRecentConsidered
         std::vector<baritone::BlockPos> toBreak, toPlace, toWalkInto;
+        std::vector<baritone::BlockPos> targeted;             // ours: renderTargetedBlocks, closest first
         std::optional<baritone::Vec3d> player;                // GoalYLevel box center
         baritone::GoalPtr goal;
         std::optional<baritone::BlockPos> breaking;

@@ -3,6 +3,7 @@
 
 #include <Windows.h>
 
+#include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -547,6 +548,7 @@ void Bot::onTick(void* level) {
         devpipe::setStatus(std::move(status));
         if(ticks_%40==0)updateMap();
     }
+    tickCrosshairTool();
     const baritone::MovementState& out = baritone_->controls();
     applyOutput(out, !clickSelection_.active() && (out.inputs.any() || out.target.rotation.has_value()));
 
@@ -563,6 +565,22 @@ void Bot::onTick(void* level) {
     frame.toBreak = std::move(sets.toBreak);
     frame.toPlace = std::move(sets.toPlace);
     frame.toWalkInto = std::move(sets.toWalkInto);
+    if (baritone::Settings::get().renderTargetedBlocks) {
+        if (auto* process = baritone_->control().mostRecentInControl(); process && process->isActive()) {
+            auto targets = process->targetedBlocks();
+            const auto feetPos = baritone_->playerFeet();
+            auto distance = [&](const baritone::BlockPos& p) {
+                const long long dx = p.x - feetPos.x, dy = p.y - feetPos.y, dz = p.z - feetPos.z;
+                return dx * dx + dy * dy + dz * dz;
+            };
+            const auto limit = static_cast<std::size_t>(std::clamp(baritone::Settings::get().targetedBlocksRenderLimit, 0, 512));
+            const auto end = targets.begin() + std::min(limit, targets.size());
+            std::partial_sort(targets.begin(), end, targets.end(),
+                              [&](const auto& a, const auto& b) { return distance(a) < distance(b); });
+            targets.erase(end, targets.end());
+            frame.targeted = std::move(targets);
+        }
+    }
     frame.player = player_.position();
     frame.goal = pathing.goal();
     frame.breaking = player_.breakingPos();
@@ -650,6 +668,53 @@ void Bot::onSleep(sdk::LocalPlayer& player) {
     wp.createdAt = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     waypoints_.add(wp);
     chat::info(std::format("Bed at {} {} {}: 'bed' waypoint saved", bed.x, bed.y, bed.z));
+}
+
+// #set autoToolCrosshair: while the player mines by hand, hold the hotbar item that breaks the
+// block under the crosshair fastest. Same choice as the bot's own mining (bestSlotFor: honours
+// useSwordToMine, itemSaver and preferSilkTouch). The bot's processes manage tools themselves.
+void Bot::tickCrosshairTool() {
+    const baritone::Settings& s = baritone::Settings::get();
+    auto& state = crosshairTool_;
+    if (!s.autoToolCrosshair || testAction_ || baritone_->control().mostRecentInControl() || player_.isCreative()) {
+        state = {};
+        return;
+    }
+    const bool attacking = gamehooks::attackHeld() && gameWindowInForeground();
+    if (!attacking && !s.autoToolCrosshairOnLook) {
+        // stopped mining: back to what was held, unless the player changed slot meanwhile
+        if (state.active && state.previousSlot && s.autoToolCrosshairSwitchBack &&
+            !state.userOverride && player_.selectedSlot() == state.selectedSlot)
+            player_.selectSlot(*state.previousSlot);
+        state = {};
+        return;
+    }
+    if (state.active && player_.selectedSlot() != state.selectedSlot) {
+        state.userOverride = true;  // scrolled or pressed a number key: leave the choice alone
+        state.selectedSlot = player_.selectedSlot();
+    }
+    sdk::Level* level = player_.level();
+    const sdk::HitResult* hit = level ? level->hitResult() : nullptr;
+    if (!mem::isReadable(hit, sizeof(sdk::HitResult)) || hit->type != 0) return;  // air or an entity
+    const baritone::BlockPos pos{hit->block.x, hit->block.y, hit->block.z};
+    if (state.active && state.target == pos) return;
+    // While attack is held the player's own pick lasts until release; looking-only mode
+    // (autoToolCrosshairOnLook) takes over again on the next block.
+    if (state.userOverride && attacking) return;
+    state.userOverride = false;
+    auto& tracker = platform::WorldTracker::get();
+    tracker.refreshAround(pos, 0);
+    baritone::BlockStateInterface bsi(tracker.snapshot());
+    const baritone::BlockProps& props = bsi.props(pos.x, pos.y, pos.z);
+    if (props.type == baritone::BlockType::Air) return;
+    const int slot = baritone_->inventory().bestSlotFor(props, s.preferSilkTouch);
+    if (!state.active) {
+        state.active = true;
+        state.previousSlot = player_.selectedSlot();
+    }
+    state.target = pos;
+    if (slot >= 0 && slot <= 8 && slot != player_.selectedSlot()) player_.selectSlot(slot);
+    state.selectedSlot = player_.selectedSlot();
 }
 
 void Bot::startTestAction(TestAction::Kind kind, const baritone::BlockPos& pos) {

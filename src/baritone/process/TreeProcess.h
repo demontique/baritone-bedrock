@@ -17,6 +17,7 @@ public:
     void onLostControl() override { active_=false; plan_.reset(); }
     std::optional<PathingCommand> onTick(bool failed, bool safe) override;
     std::string displayName() const override;
+    std::vector<BlockPos> targetedBlocks() const override { return plan_ ? plan_->logs : std::vector<BlockPos>{}; }
 private:
     Selection selection_;
     uint64_t cursor_=0;

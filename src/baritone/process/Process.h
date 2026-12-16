@@ -1,6 +1,7 @@
 #pragma once
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "baritone/pathing/goals/Goal.h"
 
@@ -40,6 +41,9 @@ public:
     virtual std::string displayName() const = 0;
     // Lets the process in control restrict the path calculations (game thread).
     virtual void customizeContext(class CalculationContext&) {}
+    // The blocks this process is going for (ores to mine, the #goto block, crops, logs),
+    // highlighted by renderTargetedBlocks. Game thread.
+    virtual std::vector<BlockPos> targetedBlocks() const { return {}; }
 
 protected:
     Baritone& baritone_;

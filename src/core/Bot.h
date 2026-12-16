@@ -153,6 +153,15 @@ private:
     void updateFocusOverride(bool botControlling);
     std::optional<bool> savedCursorGrabbed_;
     void runTestAction();
+    // autoToolCrosshair: best tool for the block under the crosshair while the player mines
+    void tickCrosshairTool();
+    struct CrosshairTool {
+        bool active = false;
+        bool userOverride = false;          // the player picked another slot: leave it alone
+        std::optional<int> previousSlot;    // what was held before (autoToolCrosshairSwitchBack)
+        int selectedSlot = -1;              // what we selected
+        std::optional<baritone::BlockPos> target;
+    } crosshairTool_;
     void releaseControl();
     void updateClickSelection();
     baritone::ClickSelection clickSelection_;

@@ -16,5 +16,8 @@ void autoUseWhileTargeting(int ms);
 struct SelectionClick { int button; bool pressed; };
 void captureSelectionClicks(bool enabled);
 std::optional<SelectionClick> pollSelectionClick();
+// The player is holding the attack (left) mouse button. Physical events only: the bot's own
+// clicks bypass the feed hook.
+bool attackHeld();
 
 }  // namespace gamehooks

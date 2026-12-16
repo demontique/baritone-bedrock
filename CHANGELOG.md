@@ -2,6 +2,29 @@
 
 All notable changes to Baritone Bedrock. Versions follow [semantic versioning](https://semver.org/).
 
+## 1.11.2
+
+Windows x64 release for **Minecraft Bedrock 26.70**, package `1.26.7101.0`.
+This replaces support for package `1.26.7003.0`.
+
+- Native profile for `1.26.7101.0`. All 27 signatures still match uniquely; only the fixed
+  references moved (controller tables `+0x28230`, their handlers `+0x25A30`). Crafting table
+  `0x105F61C0`, anvil `0x105F4CB0`, grindstone `0x105F56D0`, scene pop `0xEF7920`, canonical
+  empty stack `0x13A0E600` with `ItemStack` table `0x1029F550`. `profilecheck.py` passes 11/11.
+- Inventory-key handler and recipe-book select replay remain unported, as on `1.26.7003.0`.
+- New `renderTargetedBlocks` (on by default): outlines the blocks the active process is going for
+  (`#mine` ores, the `#goto <block>` block, `#farm` crops, tree logs) in
+  `colorTargetedBlocks` (orange) with a gentle pulse; the closest target gets a bolder box. The
+  nearest `targetedBlocksRenderLimit` (64) are drawn, through walls unless
+  `renderTargetedBlocksIgnoreDepth` is off.
+- New `autoToolCrosshair` (on by default): while you hold attack and mine by hand, the hotbar
+  switches to the tool that breaks the block under the crosshair fastest (same choice as the bot:
+  honours `useSwordToMine`, `itemSaver` and `preferSilkTouch`). It re-evaluates when the crosshair
+  moves to another block, goes back to the slot you held before when you let go
+  (`autoToolCrosshairSwitchBack`), and leaves your choice alone if you change slot while mining.
+  `autoToolCrosshairOnLook` switches as soon as you look at a block instead. Inactive while a bot
+  process is running and in Creative.
+
 ## 1.11.1
 
 Windows x64 release for **Minecraft Bedrock 26.70**, package `1.26.7003.0` (same game version as 1.11.0).

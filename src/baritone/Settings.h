@@ -51,6 +51,9 @@ struct Color {
     X(bool, allowFallIntoLava, false, "Allow falling into lava (fire resistance)")                                    \
     X(bool, assumeExternalAutoTool, false, "Do not switch tools: another mod does it")                                \
     X(bool, autoTool, true, "Switch to the best tool when breaking blocks")                                           \
+    X(bool, autoToolCrosshair, true, "When you mine by hand, hold the hotbar tool that breaks the block under the crosshair fastest") \
+    X(bool, autoToolCrosshairOnLook, false, "autoToolCrosshair switches as soon as the crosshair is on a block, without holding attack") \
+    X(bool, autoToolCrosshairSwitchBack, true, "autoToolCrosshair goes back to the slot you held before once you stop mining") \
     X(double, blockPlacementPenalty, 20.0, "Extra cost of placing a block, in ticks")                                 \
     X(double, blockBreakAdditionalPenalty, 2.0, "Extra cost of breaking a block, in ticks")                           \
     X(double, jumpPenalty, 2.0, "Extra cost of a jump, in ticks")                                                     \
@@ -180,6 +183,9 @@ struct Color {
     X(bool, renderGoalIgnoreDepth, true, "Render the goal through blocks") \
     X(bool, renderGoalXZBeacon, false, "Render X/Z goals as a beacon beam") \
     X(bool, renderSelectionBoxesIgnoreDepth, true, "Render the blocks to break/place/walk into through blocks") \
+    X(bool, renderTargetedBlocks, true, "Highlight the blocks the current process is going for (#mine ores, #goto block, farm crops, tree logs)") \
+    X(bool, renderTargetedBlocksIgnoreDepth, true, "Render the targeted blocks through other blocks") \
+    X(int, targetedBlocksRenderLimit, 64, "Most targeted blocks highlighted at once (the closest ones)") \
     X(bool, renderPathIgnoreDepth, true, "Render the path through blocks") \
     X(double, pathRenderLineWidthPixels, 5.0, "Line width of the path, in pixels") \
     X(double, goalRenderLineWidthPixels, 3.0, "Line width of the goal, in pixels") \
@@ -243,6 +249,7 @@ struct Color {
     X(Color, colorBlocksToBreak, (Color{255, 0, 0}), "Color of the blocks to break") \
     X(Color, colorBlocksToPlace, (Color{0, 255, 0}), "Color of the blocks to place") \
     X(Color, colorBlocksToWalkInto, (Color{255, 0, 255}), "Color of the blocks to walk into") \
+    X(Color, colorTargetedBlocks, (Color{255, 170, 0}), "Color of the targeted blocks (renderTargetedBlocks)") \
     X(Color, colorBestPathSoFar, (Color{0, 0, 255}), "Color of the best path so far") \
     X(Color, colorMostRecentConsidered, (Color{0, 255, 255}), "Color of the most recently considered path") \
     X(Color, colorGoalBox, (Color{0, 255, 0}), "Color of the goal") \

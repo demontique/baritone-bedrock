@@ -25,7 +25,7 @@
 Baritone Bedrock runs in Minecraft Bedrock for Windows. Use chat commands to navigate and automate in-game tasks. The optional Windows control panel shows the bot's status and a map of the area around the player.
 
 > [!IMPORTANT]
-> **Supported game version: Minecraft Bedrock 26.70 for Windows** (package `1.26.7001.0`).
+> **Supported game version: Minecraft Bedrock 26.70 for Windows** (package `1.26.7101.0`).
 > The DLL checks the package version before installing hooks and refuses unsupported builds. Other versions need updated signatures, offsets and calling conventions (see [Updating to a new game version](docs/DEVELOPMENT.md#updating-to-a-new-game-version)).
 
 > [!WARNING]

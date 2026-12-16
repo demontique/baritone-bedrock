@@ -24,6 +24,7 @@ public:
     void onLostControl() override;
     std::string displayName() const override;
     void shutdown() { scan_.wait(); }
+    std::vector<BlockPos> targetedBlocks() const override { return knownOreLocations_; }
 
 private:
     std::optional<PathingCommand> updateGoal();

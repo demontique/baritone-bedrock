@@ -20,6 +20,7 @@ public:
     std::string displayName() const override;
     void customizeContext(CalculationContext& ctx) override { ctx.ignoreBreakRestrictions = true; }
     void shutdown() { scan_.wait(); }
+    std::vector<BlockPos> targetedBlocks() const override { return knownLocations_.value_or(std::vector<BlockPos>{}); }
     // #blacklist: ignore the closest instance (and the blocks touching it).
     bool blacklistClosest();
 

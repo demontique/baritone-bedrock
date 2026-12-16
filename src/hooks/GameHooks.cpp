@@ -171,10 +171,12 @@ FeedFn g_feed = nullptr;
 std::atomic<bool> g_captureSelection{false};
 std::mutex g_selectionMutex;
 std::deque<SelectionClick> g_selectionClicks;
+std::atomic<bool> g_attackHeld{false};
 
 void __fastcall feedMouse(void* device, char button, char state, short x, short y, short dx, short dy,
                           unsigned int extra, bool forceMotionless) {
     hooks::Guard guard;
+    if (button == 1) g_attackHeld = state != 0;
     bool consumed = false;
     safe::run("click selection input", [&] {
         if (g_captureSelection && button != 0)
@@ -251,6 +253,7 @@ bool __fastcall mouseInput(void* a1, void* a2, void* a3) {
 }  // namespace
 
 void requestClick(int button) { g_clickRequest = button; }
+bool attackHeld() { return g_attackHeld.load(); }
 void holdUseItem(int milliseconds) { g_holdUseUntil = milliseconds > 0 ? GetTickCount64() + milliseconds : 0; }
 
 void autoUseWhileTargeting(int ms) { g_autoUseUntil = GetTickCount64() + ms; }
