@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Church build materials</title>
+<meta name="claude:search" content="A Minecraft build materials checklist for a church schematic. Each block to build is listed with the raw components it is crafted from underneath, such as andesite, deepslate, quartz, tuff and logs. It is split into tabs: blocks, a component tally table with totals for the whole build and what is still to get, raw items and smelting. Type how many of each block and raw item you have and the page shows what is left, stacks and overall progress, like a shopping list or crafting calculator.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@600&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f1ea,#15171a);--ink:light-dark(#1d1f22,#ece8df);--soft:light-dark(#6b6a66,#a09c93);--card:light-dark(#ffffff,#1f2226);--line:light-dark(#ddd7cb,#30343a);--stone:#5f6368;--grass:#5d9c3a;--dirt:#8a5a35;--gold:#f2c230}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Pixelify Sans",Inter,sans-serif;font-weight:600;line-height:1.05;margin:0}
+button,input{font:inherit}
+.band{padding:clamp(24px,4vw,48px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{background:linear-gradient(var(--grass) 0 18px,var(--dirt) 18px 30px,#3b3f44 30px);color:#f3f1ea;padding-top:48px}
+header h1{font-size:clamp(32px,6vw,52px)}
+header p{margin:.5em 0 0;max-width:62ch;color:#d9d6cd}
+.sum{display:flex;flex-wrap:wrap;gap:12px 36px;margin-top:22px;align-items:end}
+.big{font-family:"Pixelify Sans",Inter,sans-serif;font-size:clamp(30px,5vw,44px);line-height:1}
+.lab{font-size:14px;color:#c9c5bb}
+.meter{height:18px;background:#24272b;border:2px solid #16181a;margin-top:18px;position:relative}
+.meter i{position:absolute;inset:0 auto 0 0;background:linear-gradient(#7fd14b,#4c9a2a);width:0;transition:width .3s}
+.nav{display:flex;gap:18px;margin-top:16px;flex-wrap:wrap}
+.nav a{color:#f3f1ea;font-weight:600}
+.scroll{overflow-x:auto}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal}.stack td:empty{display:none}.stack .grp-row td{padding-inline-start:0}.stack .grp-row td::before{content:none}}
+</style><script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access"]}</script><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script><style>
+</style>
+<header class="band"><div class="wrap">
+<h1>Church build materials</h1>
+<p>Each block in the schematic with the raw items it is crafted from underneath. Every count comes from the game: your inventory plus the chests you name, read from the bot while this page runs as a desktop app.</p>
+<div class="sum">
+<div><div class="big" id="pct">0%</div><div class="lab">done</div></div>
+<div><div class="big" id="left">0</div><div class="lab">raw items still to get</div></div>
+<div><div class="big" id="done">0</div><div class="lab">of 82 blocks complete</div></div>
+</div>
+<div class="meter" aria-hidden="true"><i id="bar"></i></div>
+</div></header>
+<style>
+.live{background:var(--card);border-bottom:2px solid var(--line);padding:14px max(5vw,16px)}
+.live .wrap{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center}
+.live .dot{width:12px;height:12px;border-radius:50%;background:var(--soft);flex:none}
+.live.on .dot{background:var(--grass)}.live.stale .dot{background:var(--gold)}
+.live b{font-weight:600}
+.live .src{display:flex;flex-wrap:wrap;gap:6px}
+.live .src span{font-size:14px;padding:3px 8px;border:1px solid var(--line)}
+.live .src span.miss{color:var(--soft);border-style:dashed}
+.live label{display:flex;gap:6px;align-items:center;font-size:15px}
+.live input[type=text]{min-height:36px;padding:0 8px;border:2px solid var(--line);background:var(--bg);color:var(--ink);width:16em;font:inherit;font-size:15px}
+.row input:disabled{opacity:1;background:transparent;border-style:dashed}
+</style>
+<section class="live" id="live" aria-label="Live counts from the game"><div class="wrap">
+<span class="dot" aria-hidden="true"></span>
+<div id="liveText"><b>Live counts from the game</b> <span class="nt" id="liveStatus">starting…</span></div>
+<div class="src" id="liveSrc"></div>
+<label>Chests <input type="text" id="liveChests" value="church1, church2, church3, church4" aria-label="Registered chests to count, separated by commas"></label>
+<button class="btn" id="liveBtn" type="button" hidden></button>
+<label class="btn" id="liveFileLab" style="display:none">Load live_items.json<input type="file" id="liveFile" accept=".json,application/json" hidden></label>
+</div></section>
+<style>
+.tabs{position:sticky;top:0;z-index:5;background:#2c2f33;border-bottom:4px solid #16181a;padding:0 max(5vw,16px)}
+.tabs div{max-width:1240px;margin:0 auto;display:flex;gap:4px;overflow-x:auto}
+.tabs a{flex:none;display:flex;align-items:center;min-height:48px;padding:0 18px;color:#d9d6cd;text-decoration:none;font-weight:600;border-bottom:4px solid transparent;margin-bottom:-4px}
+.tabs a:hover{color:#fff}
+.tabs a[aria-selected=true]{color:#fff;border-bottom-color:var(--grass);background:#3b3f44}
+.tabs a span{font-weight:400;color:#a9a59c;margin-left:8px;font-size:14px}
+.panel[hidden]{display:none}
+</style>
+<nav class="tabs" aria-label="Sections"><div role="tablist">
+<a role="tab" href="#blocks" id="tab-blocks" aria-controls="blocks">Blocks<span id="cnt-blocks"></span></a>
+<a role="tab" href="#tally" id="tab-tally" aria-controls="tally">Tally<span id="cnt-tally"></span></a>
+<a role="tab" href="#raw" id="tab-raw" aria-controls="raw">Raw items</a>
+<a role="tab" href="#smelting" id="tab-smelting" aria-controls="smelting">Smelting</a>
+</div></nav>
+
+<style>
+.tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:18px}
+.tools input[type=search]{flex:1 1 220px;padding:10px 12px;border:2px solid var(--line);background:var(--card);color:var(--ink);font-size:16px}
+.tools label{display:flex;gap:8px;align-items:center;min-height:44px}
+.btn{min-height:44px;padding:0 16px;border:2px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer;font-weight:600}
+.btn:hover{border-color:var(--stone)}
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+h2{font-size:30px;margin:8px 0 6px}
+.lead{color:var(--soft);margin:0 0 16px;max-width:70ch}
+.grp{display:grid;gap:8px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) 120px minmax(0,150px);gap:6px 12px;align-items:center;background:var(--card);border:2px solid var(--line);padding:10px 12px}
+.row.ok{border-color:var(--grass)}
+.row.ex{opacity:.7}
+.nm{font-weight:700;font-size:17px}
+.nt{font-size:14px;color:var(--soft)}
+.ct{font-size:14px;color:var(--soft)}
+.row input{width:100%;padding:8px 10px;font-size:16px;border:2px solid var(--line);background:var(--bg);color:var(--ink);text-align:right}
+.rem{font-weight:700;text-align:right}
+.rem small{display:block;font-weight:400;font-size:13px;color:var(--soft)}
+.pb{grid-column:1/-1;height:6px;background:var(--line)}
+.pb i{display:block;height:100%;background:var(--grass);width:0}
+.ok .rem{color:var(--grass)}
+.parts{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px}
+.parts span{font-size:14px;padding:3px 9px;background:var(--bg);border:1px solid var(--line);white-space:nowrap}
+.parts span b{font-weight:700}
+.parts .sm{color:var(--soft)}
+.ok .parts{display:none}
+.from{font-size:13px;color:var(--soft);text-align:right;line-height:1.3}
+.from a{color:inherit;font-weight:600}
+@media(max-width:560px){.row{grid-template-columns:minmax(0,1fr) 110px}.rem{grid-column:1/-1;text-align:left}}
+</style>
+<style>
+.tsum{display:flex;flex-wrap:wrap;gap:12px 40px;margin:4px 0 22px}
+.tsum div{display:grid}
+.tsum b{font-family:"Pixelify Sans",Inter,sans-serif;font-weight:600;font-size:36px;line-height:1}
+.tsum span{font-size:14px;color:var(--soft)}
+.tg h3{font-family:"Pixelify Sans",Inter,sans-serif;font-weight:600;font-size:22px;margin:22px 0 10px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}
+.tile{background:var(--card);border:2px solid var(--line);padding:12px 14px 10px;display:grid;gap:2px}
+.tile .n{font-weight:700;font-size:15px}
+.tile .v{font-family:"Pixelify Sans",Inter,sans-serif;font-weight:600;font-size:32px;line-height:1.1}
+.tile .o{font-size:13px;color:var(--soft)}
+.tile .bar{height:6px;background:var(--line);margin-top:6px}
+.tile .bar i{display:block;height:100%;background:var(--grass)}
+.tile.ok{border-color:var(--grass)}
+.tile.ok .v{color:var(--grass)}
+</style>
+<section class="band panel" id="tally" role="tabpanel" aria-labelledby="tab-tally"><div class="wrap">
+<h2>Component tally</h2>
+<p class="lead">Every raw component the whole build takes, including what goes into crafting: andesite is the 950 andesite blocks plus 679 more for walls, polished andesite, stairs and slabs. The big number is what's still to get after the blocks you have and the items you've collected.</p>
+<div class="tsum"><div><b id="tallyLeft"></b><span>still to get</span></div><div><b id="tallyAll"></b><span>for the whole build</span></div><div><b id="tallyDone"></b><span>components complete</span></div></div>
+<div id="tallyBody"></div>
+</div></section>
+
+<main class="band panel" id="blocks" role="tabpanel" aria-labelledby="tab-blocks"><div class="wrap">
+<h2>Blocks to build</h2>
+<p class="lead">Under each block, the raw items still needed to make what's left of it. Blocks you collect as they are, like andesite and dirt, are counted from the Raw items tab. Greyed blocks are excluded from the bot's gather.</p>
+<div class="tools">
+<input type="search" id="q" placeholder="Search blocks or raw items" aria-label="Search blocks or raw items">
+<label><input type="checkbox" id="hide"> Hide finished</label>
+<button class="btn" id="copy" type="button">Copy what's left</button>
+<span id="msg" class="nt" role="status"></span>
+</div>
+<div class="grp" id="list"></div>
+</div></main>
+
+<section class="band panel" id="raw" role="tabpanel" aria-labelledby="tab-raw"><div class="wrap">
+<h2>Raw items</h2>
+<p class="lead">Everything above added up, after the blocks you already have. Type what you have collected so far.</p>
+<div id="rawlist"></div>
+</div></section>
+
+<style>
+.smelt{display:grid;gap:6px;max-width:640px}
+.smelt div{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);padding:6px 0}
+#rawlist h3{font-family:"Pixelify Sans",Inter,sans-serif;font-weight:600;font-size:22px;margin:22px 0 8px}
+</style>
+<section class="band panel" id="smelting" role="tabpanel" aria-labelledby="tab-smelting"><div class="wrap">
+<h2>To smelt</h2>
+<p class="lead">For the whole build; the raw items list already counts what goes into the furnace.</p>
+<div class="smelt" id="smelt"></div>
+</div></section>
+
+<script id="data" type="application/json">{"raw": [{"id": "andesite", "name": "Andesite", "need": 1629, "group": "Mine", "note": ""}, {"id": "cobbled_deepslate", "name": "Cobbled deepslate", "need": 1348, "group": "Mine", "note": "Mine deepslate"}, {"id": "tuff", "name": "Tuff", "need": 1024, "group": "Mine", "note": ""}, {"id": "cobblestone", "name": "Cobblestone", "need": 330, "group": "Mine", "note": "Includes cobblestone for smelting into stone"}, {"id": "diorite", "name": "Diorite", "need": 236, "group": "Mine", "note": ""}, {"id": "granite", "name": "Granite", "need": 116, "group": "Mine", "note": ""}, {"id": "dirt", "name": "Dirt", "need": 961, "group": "Mine", "note": ""}, {"id": "grass_block", "name": "Grass block", "need": 13, "group": "Mine", "note": "Silk touch, or a shovel on grass, for the 13 dirt paths"}, {"id": "sand", "name": "Sand", "need": 3, "group": "Mine", "note": ""}, {"id": "clay_ball", "name": "Clay ball", "need": 3, "group": "Mine", "note": ""}, {"id": "mud", "name": "Mud", "need": 452, "group": "Mine", "note": "Use a water bottle on dirt"}, {"id": "redstone", "name": "Redstone dust", "need": 112, "group": "Mine", "note": "From redstone ore"}, {"id": "raw_iron", "name": "Raw iron", "need": 37, "group": "Mine", "note": "Smelt into iron ingots"}, {"id": "raw_gold", "name": "Raw gold", "need": 63, "group": "Mine", "note": "Smelt into gold ingots"}, {"id": "raw_copper", "name": "Raw copper", "need": 60, "group": "Mine", "note": "Smelt into copper ingots"}, {"id": "quartz", "name": "Quartz", "need": 1110, "group": "Nether", "note": "Nether quartz ore"}, {"id": "netherrack", "name": "Netherrack", "need": 70, "group": "Nether", "note": "Smelt into nether brick"}, {"id": "gilded_blackstone", "name": "Gilded blackstone", "need": 3, "group": "Nether", "note": "Bastions"}, {"id": "oak_log", "name": "Oak log", "need": 121, "group": "Wood", "note": ""}, {"id": "dark_oak_log", "name": "Dark oak log", "need": 105, "group": "Wood", "note": ""}, {"id": "spruce_log", "name": "Spruce log", "need": 43, "group": "Wood", "note": ""}, {"id": "stripped_dark_oak_log", "name": "Stripped dark oak log", "need": 5, "group": "Wood", "note": "An axe on dark oak logs"}, {"id": "wheat", "name": "Wheat", "need": 452, "group": "Farm and mobs", "note": ""}, {"id": "reeds", "name": "Sugar cane", "need": 90, "group": "Farm and mobs", "note": ""}, {"id": "leather", "name": "Leather", "need": 30, "group": "Farm and mobs", "note": "Cows"}, {"id": "string", "name": "String", "need": 28, "group": "Farm and mobs", "note": "Spiders"}, {"id": "honeycomb", "name": "Honeycomb", "need": 28, "group": "Farm and mobs", "note": "Shears on a full bee nest"}, {"id": "short_grass", "name": "Short grass", "need": 125, "group": "Find in the world", "note": "Shears"}, {"id": "rose_bush", "name": "Rose bush", "need": 4, "group": "Find in the world", "note": ""}, {"id": "dead_brain_coral_block", "name": "Dead brain coral block", "need": 9, "group": "Find in the world", "note": "Silk touch"}, {"id": "bell", "name": "Bell", "need": 7, "group": "Find in the world", "note": "Villages; no crafting recipe"}, {"id": "packed_ice", "name": "Packed ice", "need": 3, "group": "Find in the world", "note": "Silk touch in ice spikes, or 9 ice each"}], "smelt": [{"id": "smooth_quartz", "name": "Smooth quartz", "count": 266, "from": "Quartz block"}, {"id": "stone", "name": "Stone", "count": 227, "from": "Cobblestone"}, {"id": "netherbrick", "name": "Nether brick (item)", "count": 70, "from": "Netherrack"}, {"id": "copper_ingot", "name": "Copper ingot", "count": 60, "from": "Raw copper"}, {"id": "iron_ingot", "name": "Iron ingot", "count": 37, "from": "Raw iron"}, {"id": "gold_ingot", "name": "Gold ingot", "count": 27, "from": "Raw gold"}, {"id": "brick", "name": "Brick", "count": 3, "from": "Clay ball"}, {"id": "cracked_stone_bricks", "name": "Cracked stone bricks", "count": 3, "from": "Stone bricks"}, {"id": "glass", "name": "Glass", "count": 3, "from": "Sand"}], "mats": [{"name": "Andesite", "count": 950, "made": "", "excluded": false, "parts": [["Andesite", 950]], "smelt": [], "raw": true, "id": "andesite", "partIds": [["andesite", 950]]}, {"name": "Andesite slab", "count": 4, "made": "", "excluded": false, "parts": [["Andesite", 3]], "smelt": [], "raw": false, "id": "andesite_slab", "partIds": [["andesite", 3]]}, {"name": "Andesite stairs", "count": 30, "made": "", "excluded": false, "parts": [["Andesite", 48]], "smelt": [], "raw": false, "id": "andesite_stairs", "partIds": [["andesite", 48]]}, {"name": "Andesite wall", "count": 504, "made": "", "excluded": false, "parts": [["Andesite", 504]], "smelt": [], "raw": false, "id": "andesite_wall", "partIds": [["andesite", 504]]}, {"name": "Bell", "count": 7, "made": "", "excluded": false, "parts": [["Bell", 7]], "smelt": [], "raw": true, "id": "bell", "partIds": [["bell", 7]]}, {"name": "Candle", "count": 28, "made": "", "excluded": false, "parts": [["Honeycomb", 28], ["String", 28]], "smelt": [], "raw": false, "id": "candle", "partIds": [["honeycomb", 28], ["string", 28]]}, {"name": "Chest", "count": 2, "made": "", "excluded": false, "parts": [["Oak log", 4]], "smelt": [], "raw": false, "id": "chest", "partIds": [["oak_log", 4]]}, {"name": "Chiseled bookshelf", "count": 12, "made": "", "excluded": false, "parts": [["Oak log", 23]], "smelt": [], "raw": false, "id": "chiseled_bookshelf", "partIds": [["oak_log", 23]]}, {"name": "Chiseled quartz block", "count": 1, "made": "", "excluded": false, "parts": [["Quartz", 12]], "smelt": [], "raw": false, "id": "chiseled_quartz_block", "partIds": [["quartz", 12]]}, {"name": "Chiseled tuff bricks", "count": 85, "made": "", "excluded": false, "parts": [["Tuff", 88]], "smelt": [], "raw": false, "id": "chiseled_tuff_bricks", "partIds": [["tuff", 88]]}, {"name": "Cobblestone", "count": 6, "made": "", "excluded": false, "parts": [["Cobblestone", 6]], "smelt": [], "raw": true, "id": "cobblestone", "partIds": [["cobblestone", 6]]}, {"name": "Cracked stone bricks", "count": 3, "made": "", "excluded": false, "parts": [["Cobblestone", 4]], "smelt": [["Cracked stone bricks", 3], ["Stone", 4]], "raw": false, "id": "cracked_stone_bricks", "partIds": [["cobblestone", 4]]}, {"name": "Dark oak door", "count": 7, "made": "", "excluded": false, "parts": [["Dark oak log", 5]], "smelt": [], "raw": false, "id": "dark_oak_door", "partIds": [["dark_oak_log", 5]]}, {"name": "Dark oak fence", "count": 82, "made": "", "excluded": false, "parts": [["Dark oak log", 28], ["Oak log", 7]], "smelt": [], "raw": false, "id": "dark_oak_fence", "partIds": [["dark_oak_log", 28], ["oak_log", 7]]}, {"name": "Dark oak fence gate", "count": 16, "made": "", "excluded": false, "parts": [["Dark oak log", 8], ["Oak log", 8]], "smelt": [], "raw": false, "id": "dark_oak_fence_gate", "partIds": [["dark_oak_log", 8], ["oak_log", 8]]}, {"name": "Dark oak planks", "count": 1, "made": "", "excluded": false, "parts": [["Dark oak log", 1]], "smelt": [], "raw": false, "id": "dark_oak_planks", "partIds": [["dark_oak_log", 1]]}, {"name": "Dark oak stairs", "count": 34, "made": "", "excluded": false, "parts": [["Dark oak log", 14]], "smelt": [], "raw": false, "id": "dark_oak_stairs", "partIds": [["dark_oak_log", 14]]}, {"name": "Dark oak trapdoor", "count": 55, "made": "", "excluded": false, "parts": [["Dark oak log", 42]], "smelt": [], "raw": false, "id": "dark_oak_trapdoor", "partIds": [["dark_oak_log", 42]]}, {"name": "Dark oak wall sign", "count": 13, "made": "Dark oak sign", "excluded": false, "parts": [["Dark oak log", 7], ["Oak log", 1]], "smelt": [], "raw": false, "id": "darkoak_wall_sign", "partIds": [["dark_oak_log", 7], ["oak_log", 1]]}, {"name": "Daylight detector", "count": 1, "made": "", "excluded": true, "parts": [["Quartz", 3], ["Sand", 3], ["Oak log", 1]], "smelt": [["Glass", 3]], "raw": false, "id": "daylight_detector", "partIds": [["quartz", 3], ["sand", 3], ["oak_log", 1]]}, {"name": "Dead brain coral block", "count": 9, "made": "", "excluded": true, "parts": [["Dead brain coral block", 9]], "smelt": [], "raw": true, "id": "dead_brain_coral_block", "partIds": [["dead_brain_coral_block", 9]]}, {"name": "Deepslate tile stairs", "count": 548, "made": "", "excluded": false, "parts": [["Cobbled deepslate", 824]], "smelt": [], "raw": false, "id": "deepslate_tile_stairs", "partIds": [["cobbled_deepslate", 824]]}, {"name": "Deepslate tile wall", "count": 174, "made": "", "excluded": false, "parts": [["Cobbled deepslate", 172]], "smelt": [], "raw": false, "id": "deepslate_tile_wall", "partIds": [["cobbled_deepslate", 172]]}, {"name": "Deepslate tiles", "count": 351, "made": "", "excluded": false, "parts": [["Cobbled deepslate", 352]], "smelt": [], "raw": false, "id": "deepslate_tiles", "partIds": [["cobbled_deepslate", 352]]}, {"name": "Dirt", "count": 961, "made": "", "excluded": false, "parts": [["Dirt", 961]], "smelt": [], "raw": true, "id": "dirt", "partIds": [["dirt", 961]]}, {"name": "Flower pot", "count": 1, "made": "", "excluded": false, "parts": [["Clay ball", 3]], "smelt": [["Brick", 3]], "raw": false, "id": "flower_pot", "partIds": [["clay_ball", 3]]}, {"name": "Gilded blackstone", "count": 3, "made": "", "excluded": false, "parts": [["Gilded blackstone", 3]], "smelt": [], "raw": true, "id": "gilded_blackstone", "partIds": [["gilded_blackstone", 3]]}, {"name": "Gold block", "count": 3, "made": "", "excluded": true, "parts": [["Raw gold", 27]], "smelt": [["Gold ingot", 27]], "raw": false, "id": "gold_block", "partIds": [["raw_gold", 27]]}, {"name": "Dirt path", "count": 13, "made": "Grass block", "excluded": false, "parts": [["Grass block", 13]], "smelt": [], "raw": true, "id": "grass_path", "partIds": [["grass_block", 13]]}, {"name": "Iron bars", "count": 19, "made": "", "excluded": false, "parts": [["Raw iron", 12]], "smelt": [["Iron ingot", 12]], "raw": false, "id": "iron_bars", "partIds": [["raw_iron", 12]]}, {"name": "Iron chain", "count": 20, "made": "Chain", "excluded": false, "parts": [["Raw iron", 25]], "smelt": [["Iron ingot", 25]], "raw": false, "id": "iron_chain", "partIds": [["raw_iron", 25]]}, {"name": "Ladder", "count": 4, "made": "", "excluded": false, "parts": [["Oak log", 1]], "smelt": [], "raw": false, "id": "ladder", "partIds": [["oak_log", 1]]}, {"name": "Lectern", "count": 10, "made": "", "excluded": false, "parts": [["Sugar cane", 90], ["Leather", 30], ["Oak log", 20]], "smelt": [], "raw": false, "id": "lectern", "partIds": [["reeds", 90], ["leather", 30], ["oak_log", 20]]}, {"name": "Lever", "count": 91, "made": "", "excluded": false, "parts": [["Cobblestone", 91], ["Oak log", 12]], "smelt": [], "raw": false, "id": "lever", "partIds": [["cobblestone", 91], ["oak_log", 12]]}, {"name": "Lightning rod", "count": 20, "made": "", "excluded": true, "parts": [["Raw copper", 60]], "smelt": [["Copper ingot", 60]], "raw": false, "id": "lightning_rod", "partIds": [["raw_copper", 60]]}, {"name": "Mud brick slab", "count": 18, "made": "", "excluded": false, "parts": [["Mud", 12], ["Wheat", 12]], "smelt": [], "raw": false, "id": "mud_brick_slab", "partIds": [["mud", 12], ["wheat", 12]]}, {"name": "Mud brick stairs", "count": 60, "made": "", "excluded": false, "parts": [["Mud", 88], ["Wheat", 88]], "smelt": [], "raw": false, "id": "mud_brick_stairs", "partIds": [["mud", 88], ["wheat", 88]]}, {"name": "Mud brick wall", "count": 80, "made": "", "excluded": false, "parts": [["Mud", 84], ["Wheat", 84]], "smelt": [], "raw": false, "id": "mud_brick_wall", "partIds": [["mud", 84], ["wheat", 84]]}, {"name": "Mud bricks", "count": 267, "made": "", "excluded": false, "parts": [["Mud", 268], ["Wheat", 268]], "smelt": [], "raw": false, "id": "mud_bricks", "partIds": [["mud", 268], ["wheat", 268]]}, {"name": "Nether brick", "count": 1, "made": "", "excluded": false, "parts": [["Netherrack", 4]], "smelt": [["Nether brick (item)", 4]], "raw": false, "id": "nether_brick", "partIds": [["netherrack", 4]]}, {"name": "Nether brick fence", "count": 1, "made": "", "excluded": false, "parts": [["Netherrack", 18]], "smelt": [["Nether brick (item)", 18]], "raw": false, "id": "nether_brick_fence", "partIds": [["netherrack", 18]]}, {"name": "Nether brick stairs", "count": 2, "made": "", "excluded": false, "parts": [["Netherrack", 24]], "smelt": [["Nether brick (item)", 24]], "raw": false, "id": "nether_brick_stairs", "partIds": [["netherrack", 24]]}, {"name": "Nether brick wall", "count": 1, "made": "", "excluded": false, "parts": [["Netherrack", 24]], "smelt": [["Nether brick (item)", 24]], "raw": false, "id": "nether_brick_wall", "partIds": [["netherrack", 24]]}, {"name": "Note block", "count": 6, "made": "", "excluded": true, "parts": [["Oak log", 12], ["Redstone dust", 6]], "smelt": [], "raw": false, "id": "noteblock", "partIds": [["oak_log", 12], ["redstone", 6]]}, {"name": "Oak planks", "count": 2, "made": "", "excluded": false, "parts": [["Oak log", 1]], "smelt": [], "raw": false, "id": "oak_planks", "partIds": [["oak_log", 1]]}, {"name": "Oak sign", "count": 14, "made": "Oak sign", "excluded": false, "parts": [["Oak log", 8]], "smelt": [], "raw": false, "id": "oak_sign", "partIds": [["oak_log", 8]]}, {"name": "Oak slab", "count": 1, "made": "", "excluded": false, "parts": [["Oak log", 1]], "smelt": [], "raw": false, "id": "oak_slab", "partIds": [["oak_log", 1]]}, {"name": "Oak stairs", "count": 2, "made": "", "excluded": false, "parts": [["Oak log", 2]], "smelt": [], "raw": false, "id": "oak_stairs", "partIds": [["oak_log", 2]]}, {"name": "Observer", "count": 1, "made": "", "excluded": true, "parts": [["Cobblestone", 6], ["Redstone dust", 2], ["Quartz", 1]], "smelt": [], "raw": false, "id": "observer", "partIds": [["cobblestone", 6], ["redstone", 2], ["quartz", 1]]}, {"name": "Packed ice", "count": 3, "made": "", "excluded": true, "parts": [["Packed ice", 3]], "smelt": [], "raw": true, "id": "packed_ice", "partIds": [["packed_ice", 3]]}, {"name": "Polished andesite", "count": 123, "made": "", "excluded": false, "parts": [["Andesite", 124]], "smelt": [], "raw": false, "id": "polished_andesite", "partIds": [["andesite", 124]]}, {"name": "Polished diorite", "count": 225, "made": "", "excluded": false, "parts": [["Diorite", 228]], "smelt": [], "raw": false, "id": "polished_diorite", "partIds": [["diorite", 228]]}, {"name": "Polished diorite slab", "count": 7, "made": "", "excluded": false, "parts": [["Diorite", 8]], "smelt": [], "raw": false, "id": "polished_diorite_slab", "partIds": [["diorite", 8]]}, {"name": "Polished granite", "count": 111, "made": "", "excluded": false, "parts": [["Granite", 112]], "smelt": [], "raw": false, "id": "polished_granite", "partIds": [["granite", 112]]}, {"name": "Polished granite slab", "count": 2, "made": "", "excluded": false, "parts": [["Granite", 4]], "smelt": [], "raw": false, "id": "polished_granite_slab", "partIds": [["granite", 4]]}, {"name": "Polished tuff", "count": 93, "made": "", "excluded": false, "parts": [["Tuff", 96]], "smelt": [], "raw": false, "id": "polished_tuff", "partIds": [["tuff", 96]]}, {"name": "Polished tuff stairs", "count": 15, "made": "", "excluded": false, "parts": [["Tuff", 24]], "smelt": [], "raw": false, "id": "polished_tuff_stairs", "partIds": [["tuff", 24]]}, {"name": "Quartz bricks", "count": 2, "made": "", "excluded": false, "parts": [["Quartz", 16]], "smelt": [], "raw": false, "id": "quartz_bricks", "partIds": [["quartz", 16]]}, {"name": "Raw gold block", "count": 4, "made": "", "excluded": true, "parts": [["Raw gold", 36]], "smelt": [], "raw": false, "id": "raw_gold_block", "partIds": [["raw_gold", 36]]}, {"name": "Redstone torch", "count": 1, "made": "", "excluded": true, "parts": [["Redstone dust", 1]], "smelt": [], "raw": false, "id": "redstone_torch", "partIds": [["redstone", 1]]}, {"name": "Redstone dust", "count": 27, "made": "Redstone dust", "excluded": true, "parts": [["Redstone dust", 27]], "smelt": [], "raw": true, "id": "redstone_wire", "partIds": [["redstone", 27]]}, {"name": "Rose bush", "count": 4, "made": "", "excluded": true, "parts": [["Rose bush", 4]], "smelt": [], "raw": true, "id": "rose_bush", "partIds": [["rose_bush", 4]]}, {"name": "Short grass", "count": 125, "made": "", "excluded": true, "parts": [["Short grass", 125]], "smelt": [], "raw": true, "id": "short_grass", "partIds": [["short_grass", 125]]}, {"name": "Smooth quartz", "count": 119, "made": "", "excluded": false, "parts": [["Quartz", 476]], "smelt": [["Smooth quartz", 119]], "raw": false, "id": "smooth_quartz", "partIds": [["quartz", 476]]}, {"name": "Smooth quartz slab", "count": 17, "made": "", "excluded": false, "parts": [["Quartz", 36]], "smelt": [["Smooth quartz", 9]], "raw": false, "id": "smooth_quartz_slab", "partIds": [["quartz", 36]]}, {"name": "Smooth quartz stairs", "count": 91, "made": "", "excluded": false, "parts": [["Quartz", 552]], "smelt": [["Smooth quartz", 138]], "raw": false, "id": "smooth_quartz_stairs", "partIds": [["quartz", 552]]}, {"name": "Spruce fence", "count": 9, "made": "", "excluded": false, "parts": [["Spruce log", 3], ["Oak log", 1]], "smelt": [], "raw": false, "id": "spruce_fence", "partIds": [["spruce_log", 3], ["oak_log", 1]]}, {"name": "Spruce slab", "count": 46, "made": "", "excluded": false, "parts": [["Spruce log", 6]], "smelt": [], "raw": false, "id": "spruce_slab", "partIds": [["spruce_log", 6]]}, {"name": "Spruce stairs", "count": 11, "made": "", "excluded": false, "parts": [["Spruce log", 5]], "smelt": [], "raw": false, "id": "spruce_stairs", "partIds": [["spruce_log", 5]]}, {"name": "Spruce trapdoor", "count": 32, "made": "", "excluded": false, "parts": [["Spruce log", 24]], "smelt": [], "raw": false, "id": "spruce_trapdoor", "partIds": [["spruce_log", 24]]}, {"name": "Stone brick stairs", "count": 6, "made": "", "excluded": false, "parts": [["Cobblestone", 12]], "smelt": [["Stone", 12]], "raw": false, "id": "stone_brick_stairs", "partIds": [["cobblestone", 12]]}, {"name": "Stone brick wall", "count": 8, "made": "", "excluded": false, "parts": [["Cobblestone", 12]], "smelt": [["Stone", 12]], "raw": false, "id": "stone_brick_wall", "partIds": [["cobblestone", 12]]}, {"name": "Stone bricks", "count": 121, "made": "", "excluded": false, "parts": [["Cobblestone", 124]], "smelt": [["Stone", 124]], "raw": false, "id": "stone_bricks", "partIds": [["cobblestone", 124]]}, {"name": "Stripped dark oak log", "count": 5, "made": "", "excluded": false, "parts": [["Stripped dark oak log", 5]], "smelt": [], "raw": true, "id": "stripped_dark_oak_log", "partIds": [["stripped_dark_oak_log", 5]]}, {"name": "Oak trapdoor", "count": 22, "made": "Oak trapdoor", "excluded": false, "parts": [["Oak log", 16]], "smelt": [], "raw": false, "id": "trapdoor", "partIds": [["oak_log", 16]]}, {"name": "Tuff brick slab", "count": 36, "made": "", "excluded": false, "parts": [["Tuff", 20]], "smelt": [], "raw": false, "id": "tuff_brick_slab", "partIds": [["tuff", 20]]}, {"name": "Tuff brick stairs", "count": 185, "made": "", "excluded": false, "parts": [["Tuff", 280]], "smelt": [], "raw": false, "id": "tuff_brick_stairs", "partIds": [["tuff", 280]]}, {"name": "Tuff brick wall", "count": 262, "made": "", "excluded": false, "parts": [["Tuff", 264]], "smelt": [], "raw": false, "id": "tuff_brick_wall", "partIds": [["tuff", 264]]}, {"name": "Tuff bricks", "count": 250, "made": "", "excluded": false, "parts": [["Tuff", 252]], "smelt": [], "raw": false, "id": "tuff_bricks", "partIds": [["tuff", 252]]}, {"name": "Redstone torch", "count": 1, "made": "Redstone torch", "excluded": true, "parts": [["Redstone dust", 1]], "smelt": [], "raw": false, "id": "unlit_redstone_torch", "partIds": [["redstone", 1]]}, {"name": "Comparator", "count": 14, "made": "Comparator", "excluded": true, "parts": [["Cobblestone", 42], ["Redstone dust", 42], ["Quartz", 14], ["Spruce log", 5]], "smelt": [["Stone", 42]], "raw": false, "id": "unpowered_comparator", "partIds": [["cobblestone", 42], ["redstone", 42], ["quartz", 14], ["spruce_log", 5]]}, {"name": "Repeater", "count": 11, "made": "Repeater", "excluded": true, "parts": [["Cobblestone", 33], ["Redstone dust", 33], ["Oak log", 3]], "smelt": [["Stone", 33]], "raw": false, "id": "unpowered_repeater", "partIds": [["cobblestone", 33], ["redstone", 33], ["oak_log", 3]]}]}</script>
+<script>
+{
+const D = JSON.parse(document.getElementById('data').textContent);
+const KEY = 'church-materials-v1', KEY_BUILT = 'church-materials-built-v1';
+const load = k => { try { return JSON.parse(localStorage.getItem(k) || '{}') || {}; } catch (e) { return {}; } };
+let have = load(KEY), built = load(KEY_BUILT);
+// the typed records are deleted: the list is built from the chests and the inventory only
+try { localStorage.removeItem(KEY); localStorage.removeItem(KEY_BUILT); } catch (e) {}
+have = {}; built = {};
+const save = () => {};  // nothing typed is kept any more
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const stacks = n => n >= 64 ? `${Math.floor(n / 64)} stack${n >= 128 ? 's' : ''}${n % 64 ? ' + ' + (n % 64) : ''}` : '';
+const num = v => Math.max(0, Math.floor(Number(v) || 0));
+const split = (all, placed) => placed && placed < all ? `${placed.toLocaleString()} as blocks + ${(all - placed).toLocaleString()} for crafting`
+  : placed ? 'placed as blocks' : 'all for crafting';
+const rawName = Object.fromEntries(D.raw.map(r => [r.id, r.name]));
+const mats = [...D.mats].sort((a, b) => a.excluded - b.excluded || b.count - a.count);
+
+const list = document.getElementById('list');
+list.innerHTML = mats.map(m => `
+<div class="row${m.excluded ? ' ex' : ''}" data-id="${esc(m.id)}" data-find="${esc((m.name + ' ' + m.parts.map(p => p[0]).join(' ')).toLowerCase())}">
+ <div><div class="nm">${esc(m.name)}</div><div class="ct">need ${m.count.toLocaleString()}${stacks(m.count) ? ' · ' + stacks(m.count) : ''}${m.made ? ' · made as ' + esc(m.made) : ''}${m.raw ? ' · collected, not crafted' : ''}</div></div>
+ ${m.raw ? `<div class="from">counted from<br><a href="#raw">Raw items</a></div>` : `<input type="number" inputmode="numeric" min="0" step="1" id="built-${esc(m.id)}" aria-label="${esc(m.name)} you have" placeholder="0">`}
+ <div class="rem"></div>
+ <div class="pb"><i></i></div>
+ <div class="parts" aria-label="Made from"></div>
+</div>`).join('');
+
+const groups = [...new Set(D.raw.map(r => r.group))];
+const rawlist = document.getElementById('rawlist');
+rawlist.innerHTML = groups.map(g => `<h3>${esc(g)}</h3><div class="grp">` + D.raw.filter(r => r.group === g).map(r => `
+<div class="row" data-raw="${esc(r.id)}" data-find="${esc(r.name.toLowerCase())}">
+ <div><div class="nm">${esc(r.name)}</div><div class="ct" data-need></div>${r.note ? `<div class="nt">${esc(r.note)}</div>` : ''}</div>
+ <input type="number" inputmode="numeric" min="0" step="1" id="have-${esc(r.id)}" aria-label="${esc(r.name)} collected" placeholder="0">
+ <div class="rem"></div>
+ <div class="pb"><i></i></div>
+</div>`).join('') + '</div>').join('');
+document.getElementById('smelt').innerHTML = D.smelt.map(s => `<div><span>${esc(s.name)} <span class="nt">from ${esc(s.from)}</span></span><b>${s.count.toLocaleString()}</b></div>`).join('');
+
+const rows = [...list.querySelectorAll('.row')], rawRows = [...rawlist.querySelectorAll('.row')];
+const byId = Object.fromEntries(mats.map(m => [m.id, m]));
+const fullRaw = D.raw.reduce((a, r) => a + r.need, 0);
+// Blocks collected as they are (andesite, dirt...) are the same item as their raw component: they
+// have no box of their own and are counted from Raw items, plain blocks first, the rest to crafting.
+// A count typed into both places before this change is merged into the raw item, not added twice.
+for (const m of mats) if (m.raw && num(built[m.id])) {
+  const id = m.partIds[0][0];
+  have[id] = Math.max(num(have[id]), num(built[m.id]));
+  delete built[m.id];
+}
+save();
+let state = {};
+// live counts from the game (live_items.json, written by the bot), else what was typed here
+let live = null;
+// only the game's counts: typed ones were deleted (once, below) and the boxes only show
+const liveOn = () => true;
+const EMPTY = { have: {}, built: {} };
+const current = () => live || EMPTY;
+function draw() {
+  const cur = current();
+  const q = document.getElementById('q').value.trim().toLowerCase();
+  const hide = document.getElementById('hide').checked;
+  const needRaw = {}, pool = {}, blockHave = {};
+  let blocksDone = 0;
+  for (const r of D.raw) pool[r.id] = num(cur.have[r.id]);
+  for (const row of rows) {
+    const m = byId[row.dataset.id];
+    let b;
+    if (m.raw) { const id = m.partIds[0][0]; b = Math.min(m.count, pool[id] || 0); pool[id] = (pool[id] || 0) - b; }
+    else b = Math.min(num(cur.built[m.id]), m.count);
+    blockHave[m.id] = b;
+    const rem = m.count - b, frac = m.raw ? 1 : rem / m.count;  // a collected block's raw need stays whole: the raw count covers it
+    if (!rem) blocksDone++;
+    const parts = m.partIds.map(([id, c]) => [id, Math.ceil(c * frac)]).filter(([, c]) => c);
+    for (const [id, c] of parts) needRaw[id] = (needRaw[id] || 0) + c;
+    row.classList.toggle('ok', !rem);
+    row.querySelector('.rem').innerHTML = rem ? `${rem.toLocaleString()} left${stacks(rem) ? `<small>${stacks(rem)}</small>` : ''}` : 'Done';
+    row.querySelector('.pb i').style.width = (b / m.count * 100) + '%';
+    row.querySelector('.parts').innerHTML = m.raw ? '' : parts.map(([id, c]) => `<span><b>${c.toLocaleString()}</b> ${esc(rawName[id] || id)}</span>`).join('')
+      + m.smelt.map(([n, c]) => `<span class="sm">smelt ${Math.ceil(c * frac).toLocaleString()} ${esc(n)}</span>`).join('');
+    row.hidden = (hide && !rem) || (q && !row.dataset.find.includes(q));
+  }
+  let left = 0;
+  for (const row of rawRows) {
+    const id = row.dataset.raw, n = needRaw[id] || 0, h = num(cur.have[id]), rem = Math.max(0, n - h);
+    left += rem;
+    row.classList.toggle('ok', !rem);
+    row.querySelector('[data-need]').textContent = `need ${n.toLocaleString()}${stacks(n) ? ' · ' + stacks(n) : ''}`;
+    row.querySelector('.rem').innerHTML = rem ? `${rem.toLocaleString()} left${stacks(rem) ? `<small>${stacks(rem)}</small>` : ''}` : 'Done';
+    row.querySelector('.pb i').style.width = (n ? Math.min(100, h / n * 100) : 100) + '%';
+    row.hidden = (hide && !rem) || (q && !row.dataset.find.includes(q));
+  }
+  for (const h3 of rawlist.querySelectorAll('h3')) h3.hidden = [...h3.nextElementSibling.children].every(r => r.hidden);
+  state = { needRaw, left, blockHave };
+  let compDone = 0;
+  // how much of each component is placed as it is, and how much goes into crafting
+  const direct = {};
+  for (const m of mats) if (m.raw) for (const [id, c] of m.partIds) direct[id] = (direct[id] || 0) + c;
+  document.getElementById('tallyBody').innerHTML = groups.map(g => `<div class="tg"><h3>${esc(g)}</h3><div class="tiles">` + D.raw.filter(r => r.group === g)
+    .map(r => [r, Math.max(0, (needRaw[r.id] || 0) - num(cur.have[r.id]))]).sort((x, y) => y[1] - x[1] || y[0].need - x[0].need).map(([r, rem]) => {
+      if (!rem) compDone++;
+      const got = r.need ? Math.min(100, (1 - rem / r.need) * 100) : 100;
+      return `<div class="tile${rem ? '' : ' ok'}"><div class="n">${esc(r.name)}</div><div class="v">${rem ? rem.toLocaleString() : 'Done'}</div>
+        <div class="o">of ${r.need.toLocaleString()}${rem && stacks(rem) ? ' · ' + esc(stacks(rem)) : ''}</div>
+        <div class="o">${split(r.need, direct[r.id] || 0)}</div><div class="bar"><i style="width:${got}%"></i></div></div>`;
+    }).join('') + '</div></div>').join('');
+  document.getElementById('tallyDone').textContent = `${compDone}/${D.raw.length}`;
+  document.getElementById('tallyAll').textContent = fullRaw.toLocaleString();
+  document.getElementById('tallyLeft').textContent = left.toLocaleString();
+  document.getElementById('cnt-blocks').textContent = `${blocksDone}/${mats.length}`;
+  document.getElementById('cnt-tally').textContent = left ? `${left.toLocaleString()} left` : 'done';
+  const pct = Math.floor((1 - left / fullRaw) * 100);
+  document.getElementById('pct').textContent = Math.max(0, pct) + '%';
+  document.getElementById('left').textContent = left.toLocaleString();
+  document.getElementById('done').textContent = blocksDone;
+  document.getElementById('bar').style.width = Math.max(0, (1 - left / fullRaw) * 100) + '%';
+}
+for (const row of rows) {
+  const input = row.querySelector('input'), id = row.dataset.id;
+  if (!input) continue;
+  if (built[id]) input.value = built[id];
+  input.addEventListener('input', () => { built[id] = input.value === '' ? 0 : Number(input.value); save(); draw(); });
+}
+for (const row of rawRows) {
+  const input = row.querySelector('input'), id = row.dataset.raw;
+  if (have[id]) input.value = have[id];
+  input.addEventListener('input', () => { have[id] = input.value === '' ? 0 : Number(input.value); save(); draw(); });
+}
+document.getElementById('q').addEventListener('input', draw);
+document.getElementById('hide').addEventListener('change', draw);
+const msg = document.getElementById('msg');
+document.getElementById('copy').addEventListener('click', async () => {
+  const blocks = mats.map(m => [m, m.count - (state.blockHave[m.id] || 0)]).filter(([, n]) => n).map(([m, n]) => `${m.name}: ${n}`);
+  const raw = D.raw.map(r => [r, Math.max(0, (state.needRaw[r.id] || 0) - num(current().have[r.id]))]).filter(([, n]) => n).map(([r, n]) => `${r.name}: ${n}`);
+  const text = blocks.length || raw.length ? `Blocks left\n${blocks.join('\n')}\n\nRaw items to get\n${raw.join('\n')}` : 'Everything done';
+  try { await navigator.clipboard.writeText(text); msg.textContent = 'Copied'; } catch (e) { msg.textContent = 'Copy was blocked here'; }
+});
+let armed = false;
+const reset = document.getElementById('reset');
+if (reset) reset.addEventListener('click', () => {
+  if (!armed) { armed = true; reset.textContent = 'Click again to clear'; setTimeout(() => { armed = false; reset.textContent = 'Clear all'; }, 3000); return; }
+  armed = false; reset.textContent = 'Clear all'; have = {}; built = {}; save();
+  for (const input of document.querySelectorAll('.row input')) input.value = '';
+  draw(); msg.textContent = 'Cleared';
+});
+addEventListener('claude:export', e => e.detail.setRows('#list', mats.map(m => {
+  const b = state.blockHave[m.id] || 0;
+  return { Block: m.name, Need: m.count, Have: b, Left: m.count - b, 'Made from': m.parts.map(([n, c]) => `${c} ${n}`).join(', '), Excluded: m.excluded ? 'yes' : '' };
+})));
+
+// ---- live counts ----
+// game item → this page's raw item, with how many raw items one of it stands for (smelted and
+// part-crafted items count towards what they were made from)
+const RAW_ALIAS = {
+  sugar_cane: ['reeds', 1], iron_ingot: ['raw_iron', 1], gold_ingot: ['raw_gold', 1], copper_ingot: ['raw_copper', 1],
+  stone: ['cobblestone', 1], quartz_block: ['quartz', 4], smooth_quartz: ['quartz', 4], brick: ['clay_ball', 1],
+  netherbrick: ['netherrack', 1], glass: ['sand', 1], oak_planks: ['oak_log', 0.25], dark_oak_planks: ['dark_oak_log', 0.25],
+  spruce_planks: ['spruce_log', 0.25], redstone_wire: ['redstone', 1], grass_path: ['grass_block', 1], ice: ['packed_ice', 1 / 9],
+  iron_block: ['raw_iron', 9], gold_block: ['raw_gold', 9], raw_iron_block: ['raw_iron', 9], raw_gold_block: ['raw_gold', 9],
+  raw_copper_block: ['raw_copper', 9], copper_block: ['raw_copper', 9], redstone_block: ['redstone', 9], hay_block: ['wheat', 9],
+  stick: ['oak_log', 0.125],
+};
+// a block of the schematic whose item has another name
+const BLOCK_ITEM = {
+  darkoak_wall_sign: ['darkoak_sign', 'dark_oak_sign'], oak_sign: ['oak_sign', 'sign'], iron_chain: ['iron_chain', 'chain'],
+  trapdoor: ['trapdoor', 'oak_trapdoor'], unpowered_comparator: ['comparator'], unpowered_repeater: ['repeater'],
+  unlit_redstone_torch: ['redstone_torch'], noteblock: ['noteblock', 'note_block'], dark_oak_door: ['dark_oak_door'],
+};
+const rawIds = new Set(D.raw.map(r => r.id));
+const liveEl = document.getElementById('live'), liveStatus = document.getElementById('liveStatus');
+const liveSrc = document.getElementById('liveSrc'), liveBtn = document.getElementById('liveBtn');
+const CHEST_KEY = 'church-materials-chests';
+const chestBox = document.getElementById('liveChests');
+try { const c = localStorage.getItem(CHEST_KEY); if (c && !/^\s*chest1\s*,\s*chest2\s*,\s*chest3\s*,\s*chest4\s*$/.test(c)) chestBox.value = c; } catch (e) {}  // the old default is replaced by the church chests
+const chestNames = () => chestBox.value.split(',').map(s => s.trim()).filter(Boolean);
+let lastFile = null;
+const ago = t => { const s = Math.max(0, Math.round(Date.now() / 1000 - t)); return s < 60 ? 'just now' : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : `${Math.floor(s / 86400)} days ago`; };
+function applyLive(file) {
+  lastFile = file;
+  const totals = {};
+  const add = items => { for (const [k, v] of Object.entries(items || {})) { const id = String(k).replace(/^minecraft:/, ''); totals[id] = (totals[id] || 0) + num(v); } };
+  add(file.inventory);
+  const wanted = chestNames(), chips = [`<span>inventory</span>`];
+  for (const name of wanted) {
+    const c = (file.chests || []).find(c => c.name === name);
+    if (!c) { chips.push(`<span class="miss">${esc(name)}: not registered</span>`); continue; }
+    if (c.twinOf && wanted.includes(c.twinOf)) { chips.push(`<span class="miss">${esc(name)}: same double chest as ${esc(c.twinOf)}</span>`); continue; }
+    if (!c.seen) { chips.push(`<span class="miss">${esc(name)}: not opened yet</span>`); continue; }
+    add(c.items);
+    chips.push(`<span>${esc(name)} · ${esc(ago(c.observedAt))}</span>`);
+  }
+  const lh = {}, lb = {};
+  for (const [id, n] of Object.entries(totals)) {
+    if (rawIds.has(id)) lh[id] = (lh[id] || 0) + n;
+    else if (RAW_ALIAS[id]) { const [r, f] = RAW_ALIAS[id]; lh[r] = (lh[r] || 0) + n * f; }
+  }
+  for (const k of Object.keys(lh)) lh[k] = Math.floor(lh[k]);
+  for (const m of mats) if (!m.raw) lb[m.id] = (BLOCK_ITEM[m.id] || [m.id]).reduce((a, id) => a + (totals[id] || 0), 0);
+  live = { have: lh, built: lb };
+  liveSrc.innerHTML = chips.join('');
+  const stale = Date.now() / 1000 - file.updated > 600;
+  liveEl.classList.toggle('on', !stale); liveEl.classList.toggle('stale', stale);
+  liveStatus.textContent = `${file.world ? file.world + ' · ' : ''}updated ${ago(file.updated)}`;
+  syncInputs(); draw();
+}
+function syncInputs() {
+  const on = true, L = live || EMPTY;
+  for (const row of rows) { const i = row.querySelector('input'); if (!i) continue; i.disabled = !!on; i.value = L.built[row.dataset.id] || ''; }
+  for (const row of rawRows) { const i = row.querySelector('input'); i.disabled = !!on; i.value = L.have[row.dataset.raw] || ''; }
+}
+syncInputs();
+chestBox.addEventListener('change', () => { try { localStorage.setItem(CHEST_KEY, chestBox.value); } catch (e) {} if (lastFile) applyLive(lastFile); });
+const parseLive = text => { const f = JSON.parse(text); if (!f || f.version !== 1) throw new Error('not a live_items.json'); return f; };
+document.getElementById('liveFile').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try { applyLive(parseLive(await f.text())); } catch (err) { liveStatus.textContent = 'That file could not be read: ' + err.message; }
+});
+const LIVE_PATH = 'AppData/Local/BaritoneBedrock/live_items.json';
+(async () => {
+  const desktop = await self.claude?.use?.('desktop').catch(() => null);
+  if (!desktop?.fs) {
+    document.getElementById('liveFileLab').style.display = '';
+    const offer = state => {
+      if (state === 'available' || (state === 'installed' && desktop.install.open)) {
+        liveBtn.hidden = false;
+        liveBtn.textContent = state === 'installed' ? 'Open the app' : 'Install as app';
+        liveStatus.textContent = 'updates by itself in the desktop app, which reads the bot’s file; here you can load the file by hand';
+        liveBtn.onclick = () => desktop.install[state === 'installed' ? 'open' : 'request']().then(s => { if (s !== 'cancelled') offer(s); }, () => {});
+      } else {
+        liveStatus.textContent = 'updates by itself when installed as an app from the Claude desktop app; here you can load the file by hand';
+      }
+    };
+    offer(await desktop?.install?.state().catch(() => 'unavailable'));
+    return;
+  }
+  desktop.app.dock.setIcon(drawIcon()).catch(() => {});
+  let mtime = 0, timer = null;
+  const poll = async () => {
+    try {
+      const st = await desktop.fs.stat('~/' + LIVE_PATH);
+      if (st.mtimeMs !== mtime) { mtime = st.mtimeMs; applyLive(parseLive(await desktop.fs.readFile('~/' + LIVE_PATH, 'utf8'))); }
+      else if (lastFile) liveStatus.textContent = `${lastFile.world ? lastFile.world + ' · ' : ''}updated ${ago(lastFile.updated)}`;
+    } catch (err) {
+      if (String(err.message).startsWith('ENOENT')) liveStatus.textContent = 'waiting for the bot: load the new BaritoneBedrock DLL and join the world';
+      else if (String(err.message).startsWith('EPERM')) { clearInterval(timer); timer = null; ask(); }
+      else liveStatus.textContent = 'could not read the bot’s file: ' + err.message;
+    }
+  };
+  const start = () => { liveBtn.hidden = true; poll(); timer ??= setInterval(poll, 3000); };
+  const ask = () => {
+    liveBtn.hidden = false; liveBtn.textContent = 'Connect to the game';
+    liveStatus.textContent = 'needs permission to read the bot’s file (%LOCALAPPDATA%\\BaritoneBedrock\\live_items.json)';
+    liveBtn.onclick = async () => {
+      const s = await desktop.permissions.request(['full-access']).catch(() => ({}));
+      if (s['full-access'] === 'granted') start();
+      else if (s['full-access'] === 'denied') { liveBtn.textContent = 'Permissions…'; liveBtn.onclick = () => desktop.permissions.manage().then(async () => { if (await desktop.permissions.state('full-access') === 'granted') start(); }); }
+    };
+  };
+  if (await desktop.permissions.state('full-access').catch(() => 'prompt') === 'granted') start(); else ask();
+})();
+function drawIcon() {
+  const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d');
+  g.fillStyle = '#8a5a35'; g.fillRect(0, 0, 256, 256);
+  g.fillStyle = '#5d9c3a'; g.fillRect(0, 0, 256, 84);
+  for (let i = 0; i < 8; i++) { g.fillRect(i * 32, 84, 16, 20 + (i * 37 % 3) * 12); }
+  g.fillStyle = '#6e4628'; for (const [x, y] of [[40, 150], [150, 130], [90, 200], [200, 210], [30, 225]]) g.fillRect(x, y, 22, 22);
+  g.fillStyle = '#f2c230'; g.beginPath(); g.arc(196, 52, 26, 0, Math.PI * 2); g.fill();
+  return c.toDataURL('image/png');
+}
+draw();
+// tabs: one section at a time, named in the address (#blocks, #tally, #raw, #smelting)
+const TABS = ['blocks', 'tally', 'raw', 'smelting'], TAB_KEY = 'church-materials-tab';
+function show(name, focus) {
+  if (!TABS.includes(name)) name = 'blocks';
+  for (const t of TABS) {
+    document.getElementById(t).hidden = t !== name;
+    const tab = document.getElementById('tab-' + t);
+    tab.setAttribute('aria-selected', t === name); tab.tabIndex = t === name ? 0 : -1;
+  }
+  if (focus) document.getElementById('tab-' + name).focus();
+  try { localStorage.setItem(TAB_KEY, name); } catch (e) {}
+}
+let start = location.hash.slice(1);
+if (!TABS.includes(start)) { try { start = localStorage.getItem(TAB_KEY) || 'blocks'; } catch (e) { start = 'blocks'; } }
+show(start);
+addEventListener('hashchange', () => show(location.hash.slice(1)));
+document.querySelector('[role=tablist]').addEventListener('keydown', e => {
+  const i = TABS.indexOf(document.activeElement.id.replace('tab-', ''));
+  if (i < 0 || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+  e.preventDefault();
+  const next = TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length];
+  history.replaceState(null, '', '#' + next); show(next, true);
+});
+}
+</script>
+</body>
+</html>
