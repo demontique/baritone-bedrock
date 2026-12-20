@@ -120,11 +120,35 @@ Register the chest that receives the materials, load the schematic, then start:
 counts only what is still missing in loaded chunks) and mines each material in turn. When the
 inventory is full it walks to the chest, deposits every schematic material, walks back and keeps
 going. Give several chests (`#gather chest1 chest2`) to continue in the next one when a chest is
-full. `#storage scan materials` beforehand lets it count what the chest already holds.
+full; what is already stored is counted across all of them. On the Gather page, type the chests
+separated by commas (`BonemealChest, BonemealChest2`). `#storage scan chest1 chest2` beforehand
+lets it count what the chests already hold. Materials in your inventory are counted too: the start message lists
+them, and they are stored in the chests before the first trip (`gatherStoreInventoryFirst`).
+
+The bot remembers what is in every registered chest. Each time a registered container is open,
+whether the bot opened it (deposits, scans, storage trips) or you did (the chest under your
+crosshair, or the other half of a registered double chest), its contents are recorded, and the
+memory is saved per world (`storage_contents` next to `storage`), so a reload or restart keeps it.
+A gather counts from that memory live: items you add or take out by hand change what it still
+collects. Chests it has never seen are opened first when a gather starts. Both halves of one
+double chest registered separately are counted once.
 
 Only natural blocks with a dependable drop are mined: ores, logs and stems, stone (as
 cobblestone), deepslate (cobbled), dirt, sand, gravel, granite/diorite/andesite, terracotta,
 netherrack, basalt, end stone, obsidian and similar.
+
+Without a schematic, gather your own list of items:
+
+```
+#gather items add oak_log 128 cobblestone 256 diamond 10
+#gather items start chest
+```
+
+A missing count means 64. `#gather items` shows the list, `#gather items remove <item>`,
+`#gather items set <item> [count]...` (replaces it) and `#gather items clear` change it; it is
+saved in `gatherItems`. Items are named like blocks (`diamond` mines diamond ore, `raw_iron`
+mines iron ore, `iron_ingot` and `glass` are smelted with a furnace, crafted items need
+`#gather craft`). The Gather page has the same list: type it, then "Save list" or "Gather my list".
 
 Crafted blocks (planks, stairs, slabs, stone bricks, glass...) are made after the mining, when a
 crafting table is set: register it (and optionally a furnace) and tell `#gather`:
@@ -150,6 +174,11 @@ game's own crafting recipes (about 300 outputs) with Python, then reinject or ru
 ```
 python tools/import_recipes.py "C:\Program Files\WindowsApps\Microsoft.MinecraftUWP_<version>\data\behavior_packs" %LOCALAPPDATA%\BaritoneBedrock\recipes.txt
 ```
+
+The importer also writes `recipe_grids.txt` beside it: the 3x3 layout of every imported recipe.
+With it the bot crafts by laying the ingredients out in the table's grid itself, so a recipe does
+not have to be unlocked in the game's recipe book; without it (or for an item it lacks) the bot
+uses the recipe book.
 
 The importer reads the packed `recipes.brarchive` of every `vanilla*` pack in version order
 (how the game layers them) and maps the old item ids with variant numbers to today's names.
@@ -187,7 +216,7 @@ Creative, and leaves falls during the bot's own paths to the path's fall movemen
 
 `renderDangerousBlocks` (on by default) outlines lava, fire and other blocks that hurt or trap you
 within `dangerousBlocksRadius` (16) blocks, through walls (`dangerousBlocksIgnoreDepth`): lava in
-red, fire and campfires in orange, magma, powder snow, cactus, sweet berry bushes, wither roses
+red, fire and campfires in orange, mob and trial spawners and sculk shriekers in green, magma, powder snow, cactus, sweet berry bushes, wither roses
 and pointed dripstone in yellow. It rescans twice a second and draws the closest
 `dangerousBlocksRenderLimit` (256). Lava surrounded by lava on all six sides is skipped, so a lake
 shows as its surface and shores.
@@ -196,9 +225,8 @@ shows as its surface and shores.
 
 `#highlight diamond iron_ore ancient_debris` outlines those block types through walls within
 `highlightBlocksRadius` (48) blocks, without pathing to them. It takes the same names as `#mine`
-(`diamond` also means deepslate diamond ore, `stone[stone_type=granite]` picks a state). Ores
-are drawn in the colour of their drop (diamond cyan, gold yellow, redstone red...), other blocks
-get a colour each. The closest `highlightBlocksRenderLimit` (512) are drawn and the scan runs off
+(`diamond` also means deepslate diamond ore, `stone[stone_type=granite]` picks a state). They
+are always drawn in green. The closest `highlightBlocksRenderLimit` (512) are drawn and the scan runs off
 the game thread twice a second. `#highlight remove <block>`, `#highlight clear`, or the
 Highlight box on the panel's Features page.
 
@@ -230,6 +258,33 @@ The assistant skips Creative mode and open containers, restores the previous
 selected slot after eating and stops for attention at home when supplies are
 missing. It does not automatically deposit valuables or change equipment.
 
+### Mob ESP
+
+`#set renderMobs true` (Features page: "Mob ESP") outlines enemies through walls, at the size the
+game gives each mob: hostile mobs red, creepers green, wardens purple, and mobs that attack when
+provoked (endermen, piglins) orange. `renderMobsRadius` (48) sets the range and
+`renderMobsPlayers` adds other players in blue. Animals and villagers are not outlined.
+`#set renderItems true` (Features page: "Item ESP") outlines dropped items in yellow the same way,
+within `renderItemsRadius` (32) blocks.
+
+### Built in: defend and heal (no `#survival` needed)
+
+While any task runs (mining, building, gathering, going somewhere), the bot looks after itself:
+
+- **autoDefend**: a hostile mob within `autoDefendRange` (8 blocks, at most 4 blocks above or
+  below) is fought with the best sword or axe in the hotbar. The bot walks up to it, swings every
+  8 ticks, and goes back to the task when nothing hostile is near. Neutral mobs (endermen,
+  piglins, wolves) and animals are left alone. Below `autoDefendFleeBelow` health (6) it runs from
+  mobs instead, and it always runs from a warden.
+- **autoHeal**: below `autoHealBelow` health (12 of 20) the bot stops the task, eats from the
+  hotbar until full, and waits for health to reach `autoHealTo` (20). With no food it carries on
+  (and says so); after 90 s without reaching the target it carries on and tries again 2 minutes
+  later.
+
+Both are on by default and act only during a task (any task, including gather, crafting,
+smelting and storage trips; `#pause` is not one); `autoDefendIdle true` makes them act while
+you play yourself too. Panel: Features page, "Auto defend" and "Auto heal".
+
 ## Protected areas
 
 Select an area with `#sel pos1` and `#sel pos2`, then use
@@ -238,6 +293,20 @@ manage saved zones. Policies apply to path segments, block changes, building,
 farming, container interaction and supported vehicle routes. Changes stop the
 current activity so subsequent calculations use the new policy. An unreadable
 policy file blocks actions until resolved.
+
+A zone can also be a radius around a block: `#protect radius base 32 -1324 112 700` keeps the
+bot from mining or breaking blocks within 32 blocks of that block in every direction (a square,
+65 blocks across). Leave out the coordinates to use where you stand. Add `column` for the whole
+world height (so it will not mine under your base either).
+
+A `modify` zone (the default) only protects what is already there. Inside it the bot still:
+opens chests and other containers (storage trips, gather deposits, `#storage scan`); builds a
+schematic, including breaking the wrong blocks inside the placement while the build runs; places
+blocks of its own (pillars, bridges, scaffolding) and breaks them again later; fights hostile
+mobs. Gathering and mining skip everything else in the zone. Blocks it placed are remembered
+until you leave the world. Use `both` for a zone the bot must not enter or change at all
+(no chests, no building), or `entry` to keep it out but allow changes from outside.
+`#protect remove base` lifts a zone.
 
 ## Tree and animal farming
 

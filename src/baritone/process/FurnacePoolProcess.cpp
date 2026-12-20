@@ -3,6 +3,7 @@
 #include "baritone/inventory/StorageTransfers.h"
 #include <algorithm>
 #include <format>
+#include "baritone/utils/DebugLog.h"
 #include <set>
 
 namespace baritone {
@@ -51,7 +52,10 @@ std::optional<PathingCommand> FurnacePoolProcess::onTick(bool failed,bool safe) 
         if(opened_)return stop("Furnace interface closed during an unfinished action");
         if(station.pos.distSq(baritone_.playerFeet())>9)return PathingCommand{std::make_shared<GoalGetToBlock>(station.pos),PathingCommandType::RevalidateGoalAndPath};
         if(safe && !p.containerOpen())p.openContainerAt(station.pos);
-        if(++openTicks_>160)return stop("Could not open a registered furnace");
+        if(++openTicks_>160)return stop(std::format("Could not open the furnace at {} {} {}: it is out of reach or hidden behind another block",station.pos.x,station.pos.y,station.pos.z));
+        // not opened from here: something hides it (the table beside it...), so stand right next to it
+        if(openTicks_>30 && station.pos.distSq(baritone_.playerFeet())>2)
+            return PathingCommand{std::make_shared<GoalGetToBlock>(station.pos),PathingCommandType::RevalidateGoalAndPath};
         return pause();
     }
     opened_=true;
@@ -61,8 +65,12 @@ std::optional<PathingCommand> FurnacePoolProcess::onTick(bool failed,bool safe) 
         if(p.transferState()!=TransferState::Accepted)return pause();
         switch(pending_) {
         case Pending::Input:station.inputSubmitted+=pendingCount_;if(station.inputSubmitted==station.count)phase_=Phase::Fuel;break;
-        case Pending::Fuel:station.fuelSubmitted+=pendingCount_;if(station.fuelSubmitted==station.fuel){close();++cursor_;phase_=Phase::Input;}break;
-        case Pending::Output:station.collected=true;phase_=Phase::ReturnFuel;break;
+        case Pending::Fuel:station.fuelSubmitted+=pendingCount_;if(station.fuelSubmitted+station.existingFuel>=station.fuel){close();++cursor_;phase_=Phase::Input;}break;
+        case Pending::Output:
+            station.collected=true;
+            if(station.existingFuel){station.done=true;close();++cursor_;phase_=Phase::Collect;}  // the fuel was there before: leave it
+            else phase_=Phase::ReturnFuel;
+            break;
         case Pending::UnusedFuel:station.done=true;close();++cursor_;phase_=Phase::Collect;break;
         default:break;
         }
@@ -74,9 +82,27 @@ std::optional<PathingCommand> FurnacePoolProcess::onTick(bool failed,bool safe) 
     auto fuel=std::ranges::find_if(slots,[](const ContainerSlot& s){return !s.playerInventory && s.networkName==24;});
     auto output=std::ranges::find_if(slots,[](const ContainerSlot& s){return !s.playerInventory && s.networkName==26;});
     if(input==slots.end() || fuel==slots.end() || output==slots.end())return stop("The registered station has no supported furnace input/fuel/output models");
+    if(phase_==Phase::Survey && !station.surveyLogged) {
+        station.surveyLogged=true;
+        for (const auto& s : slots)
+            if (!s.playerInventory) debugLog(std::format("furnace {} {} {}: {}[{}] net {} = '{}' x{}", station.pos.x, station.pos.y, station.pos.z,
+                s.collection, s.slot, s.networkName, s.stack.name, s.stack.count));
+    }
     if(phase_==Phase::Survey || (phase_==Phase::Input && station.inputSubmitted==0)) {
-        if(!input->stack.empty() || !fuel->stack.empty() || !output->stack.empty())return stop("Furnace pool requires initially empty stations; a station changed since survey");
-        if(phase_==Phase::Survey){close();++cursor_;return pause();}
+        // fuel of the kind we would add is fine: it is used and left where it was
+        const bool fuelUsable=fuel->stack.empty() || fuel->stack.name==fuel_;
+        if(!input->stack.empty() || !fuelUsable || !output->stack.empty()) {
+            // say what is in it, so the player can see whether it is real or a misread slot
+            std::string contents;
+            for (const auto& [label, slot] : {std::pair{"input", &*input}, std::pair{"fuel", &*fuel}, std::pair{"output", &*output}})
+                if (!slot->stack.empty()) contents += std::format("{}{} {} x{}", contents.empty() ? "" : ", ", label, slot->stack.name, slot->stack.count);
+            return stop(std::format("The furnace at {} {} {} must be empty before smelting, but it holds: {}", station.pos.x, station.pos.y, station.pos.z, contents));
+        }
+        if(phase_==Phase::Survey){
+            station.existingFuel=fuel->stack.empty()?0:fuel->stack.count;
+            if(station.existingFuel)debugLog(std::format("furnace {} {} {}: using the {} {} already in it",station.pos.x,station.pos.y,station.pos.z,station.existingFuel,fuel_));
+            close();++cursor_;return pause();
+        }
     }
     auto submit=[&](const ContainerSlot& from,const ContainerSlot& to,int amount,Pending kind) {
         if(!p.transferContainerItem(from,to,amount))return false;
@@ -84,7 +110,8 @@ std::optional<PathingCommand> FurnacePoolProcess::onTick(bool failed,bool safe) 
     };
     if(phase_==Phase::Input || phase_==Phase::Fuel) {
         const bool loadingInput=phase_==Phase::Input;const auto& item=loadingInput?input_:fuel_;const auto& destination=loadingInput?*input:*fuel;
-        const int remaining=loadingInput?station.count-station.inputSubmitted:station.fuel-station.fuelSubmitted;
+        const int remaining=loadingInput?station.count-station.inputSubmitted:station.fuel-station.fuelSubmitted-station.existingFuel;
+        if(!loadingInput && remaining<=0){close();++cursor_;phase_=Phase::Input;return pause();}  // enough fuel already in it
         if (honorReserves_ && (!baritone_.loadouts().healthy() || p.countItem(item) - baritone_.loadouts().reserved(item) < remaining))
             return stop("Available furnace ingredients or fuel would use reserved loadout items");
         auto source=std::ranges::find_if(slots,[&](const ContainerSlot& s){return s.playerInventory && s.stack.name==item && !s.stack.empty() && mergeRoom(s.stack,destination.stack)>0;});

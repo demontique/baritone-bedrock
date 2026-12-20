@@ -207,7 +207,8 @@ BlockFilter BlockFilter::restrictedTo(const std::unordered_set<std::string>& all
 }
 
 std::vector<BlockPos> scanLoadedChunks(const WorldSnapshot& world, const BlockFilter& filter, const BlockPos& center,
-                                       std::size_t max, int maxChunkRadius) {
+                                       std::size_t max, int maxChunkRadius, bool modifiableOnly) {
+    const auto protection = modifiableOnly ? world.protection() : nullptr;
     if (max == 0 || filter.empty() || maxChunkRadius < 0) return {};
     const BlockRegistry& registry = BlockRegistry::get();
     std::size_t states = registry.size();
@@ -242,7 +243,9 @@ std::vector<BlockPos> scanLoadedChunks(const WorldSnapshot& world, const BlockFi
             for (int i = 0; i < 4096; ++i) {
                 StateId id = sec->ids[i];
                 if (id < states && match[id]) {
-                    found.push_back({(cx << 4) | (i & 15), baseY + (i >> 8), (cz << 4) | ((i >> 4) & 15)});
+                    BlockPos p{(cx << 4) | (i & 15), baseY + (i >> 8), (cz << 4) | ((i >> 4) & 15)};
+                    if (protection && !protection->permitsModify(p)) continue;
+                    found.push_back(p);
                 }
             }
         }
@@ -260,7 +263,8 @@ std::vector<BlockPos> scanLoadedChunks(const WorldSnapshot& world, const BlockFi
 }
 
 std::vector<BlockPos> searchWorld(const WorldSnapshot& world, const BlockFilter& filter, const BlockPos& center,
-                                  std::size_t max, int maxChunkRadius) {
+                                  std::size_t max, int maxChunkRadius, bool modifiableOnly) {
+    const auto protection = modifiableOnly ? world.protection() : nullptr;
     if (max == 0 || filter.empty()) return {};
     std::vector<BlockPos> found;
     auto cache = world.cache();
@@ -273,6 +277,7 @@ std::vector<BlockPos> searchWorld(const WorldSnapshot& world, const BlockFilter&
             // Java prune: a cached location in a loaded chunk must still match,
             // including properties; unloaded locations remain candidates to visit.
             auto chunk = world.chunk(p.x >> 4, p.z >> 4);
+            if (protection && !protection->permitsModify(p)) continue;
             if (!chunk || filter.matches(BlockRegistry::get().props(chunk->get(p.x & 15, p.y, p.z & 15))))
                 found.push_back(p);
         }
@@ -281,7 +286,7 @@ std::vector<BlockPos> searchWorld(const WorldSnapshot& world, const BlockFilter&
     // Java MineProcess.searchWorld: always scan untracked blocks, otherwise extend
     // the cache only when requested and fewer than max locations were found.
     if (!cache || untracked || (Settings::get().extendCacheOnThreshold && found.size() < max)) {
-        auto loaded = scanLoadedChunks(world, filter, center, max, maxChunkRadius);
+        auto loaded = scanLoadedChunks(world, filter, center, max, maxChunkRadius, modifiableOnly);
         found.insert(found.end(), loaded.begin(), loaded.end());
     }
     std::ranges::sort(found, [](const BlockPos& a, const BlockPos& b) {

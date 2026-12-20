@@ -84,9 +84,13 @@ struct EntityContext {
     Registry& registry;
     EntityId entity;
 
+    // ours: through the game's own storage (its virtual get_at), not EnTT's typed pages. Typed
+    // lookup computes an element's address from sizeof(T); when the game's component is a
+    // different size (1.26.71's ActorDefinitionIdentifierComponent) every element past the first
+    // of a page is read from the wrong place. raw() gives the right address whatever the size.
     template <GameComponentType T>
     T* tryGet() const {
-        return registry.try_get<T>(entity);
+        return static_cast<T*>(const_cast<void*>(raw(T::kTypeHash)));
     }
 
     // Any component by type hash (flag components have no data to read).

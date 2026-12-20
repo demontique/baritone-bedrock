@@ -67,7 +67,7 @@ withdraws supplies and recovers it in Survival. See [portable shulker setup](WIN
 
 | Command | Description |
 |---|---|
-| `#mine [amount] <block> [block...]` | Mine these blocks and pick up the drops. Stops after `amount` blocks if given. |
+| `#mine [amount] <block> [block...]` | Mine these blocks and pick up the drops. With `amount`, mines that many more than you are carrying now and stops. |
 | `#pickup [item...]` | Pick up items on the ground (all of them, or only these). |
 | `#tunnel` | Dig a 1×2 tunnel straight ahead. |
 | `#tunnel <height> <width> <depth>` | Clear a box of that size in front of you, using the builder. |
@@ -75,9 +75,11 @@ withdraws supplies and recovers it in Survival. See [portable shulker setup](WIN
 | `#find <block> [block...]` | List the known positions of these blocks. |
 | `#gather <chest> [chest...] [full\|remaining]` | Collect the loaded schematic's materials (crafting the rest when `#gather craft` set a table) and store them in registered chests, emptying the inventory there whenever it is full. See [gathering](MODULES.md#gathering-schematic-materials). |
 | `#gather list [full\|remaining]` / `#gather status` / `#gather stop` | Read the material list without starting / show progress / stop. |
+| `#gather items add <item> [count]...` / `remove <item>...` / `set ...` / `clear` / `start <chest> [chest...]` | Your own item list, gathered without a schematic (`gatherItems`, saved). A missing count is 64. |
+| `#world name <name>` / `#world name off` | Keep a Realm's or server's data (storage locations, waypoints...) between visits under a name (`remoteWorldName`). Local worlds always keep their own. |
 | `#gather craft <table> [furnace]` / `#gather craft off` | Craft (and smelt, with a furnace) the materials that cannot be mined, at registered stations, after mining. See [gathering](MODULES.md#gathering-schematic-materials). |
 | `#autodiag` | Show what `manualAutoTool`, `autoEat` and `autoWaterClutch` currently see (process in control, crosshair, last auto tool decision, food level, hotbar food). |
-| `#highlight [add] <block...>` | Outline block types through walls within `highlightBlocksRadius` (48) blocks without going to them, e.g. `#highlight diamond iron_ore ancient_debris`. Ores take the colour of their drop. `remove <block...>`, `set [block...]`, `clear`, `list`. Saved in `highlightBlocks`. |
+| `#highlight [add] <block...>` | Outline block types through walls within `highlightBlocksRadius` (48) blocks without going to them, e.g. `#highlight diamond iron_ore ancient_debris`. `remove <block...>`, `set [block...]`, `clear`, `list`. Saved in `highlightBlocks`. |
 | `#gather exclude <item...>` / `#gather include <item...>` / `#gather excluded` | Skip materials (saved in `gatherExclude`; also from the control panel's Gather page). |
 
 `#mine` understands ore families:
@@ -105,9 +107,10 @@ When nothing matching is known and the blocks are found on the surface (logs, sa
 | `#schematic load <file> [x y z]` | Preview a file without building. Quote filenames containing spaces. Aliases: `schem`, `blueprint`. |
 | `#schematic list [page]` / `#schematic info` | List supported files / inspect the loaded placement. |
 | `#schematic move x y z` / `#schematic move here` | Move relative to the current placement with `~`, or place it at your feet. |
-| `#schematic rotate <degrees>` / `#schematic mirror <none\|x\|z>` | Set the placement's rotation (multiples of 90) / reflected axis. |
+| `#schematic rotate <degrees\|right\|left>` / `#schematic mirror <none\|x\|z>` | Set the placement's rotation (multiples of 90), or turn it a quarter turn from where it faces now with `right` / `left`. A turn spins the build around its centre, so it stays where you put it. Loading, `#build` and `move here` already turn it so its longest side points the way you face, running forward and to your left from its bottom-right corner: the block in front of you, or the coordinates you typed (`#set schematicFaceLook false` to stop). / Set the reflected axis. |
 | `#schematic layer <all\|y\|yMin yMax>` | Restrict both preview and build to local zero-based layers. |
-| `#schematic preview <on\|off>` / `#schematic materials [page]` | Toggle the ghost / count material block positions. |
+| `#schematic clearwrong [extra]` | Break every block the preview shows red (a different block from the one the schematic wants), across the whole placement, and place nothing. `extra` also breaks the orange ones (blocks where the schematic wants air). Afterwards `#schematic build` fills the gaps. Panel: "Clear red blocks". |
+| `#schematic preview <on\|off>` / `#schematic materials [page]` | Toggle the ghost / count material block positions. The ghost outlines every layer within 16 blocks sideways: cyan to place, red for a wrong block, orange to clear, grey not loaded, and green for blocks already right (`schematicPreviewCorrect`). It shows up to `schematicPreviewLimit` (2048) blocks, nearest first, with problems before correct blocks. `#schematic layer all` (the panel's "Show all layers") removes a layer limit. |
 | `#schematic build` / `#schematic clear` | Build the previewed placement / stop and unload it. |
 | `#schematica` / `#litematica` | Build the loaded Bedrock placement. With a filename, load a preview; schematic subcommands also work. |
 | `#sel pos1 [x y z]` / `#sel pos2 [x y z]` | Set the corners of a selection (your position by default). Each `pos2` adds a selection: you can have several. |

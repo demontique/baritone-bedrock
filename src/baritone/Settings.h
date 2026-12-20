@@ -57,7 +57,13 @@ struct Color {
     X(int, waterClutchMinFall, 5, "Shortest fall (in blocks) autoWaterClutch saves you from") \
     X(bool, waterClutchPickup, true, "autoWaterClutch picks the water back up after landing in it") \
     X(int, waterClutchPickupDelayTicks, 5, "Ticks autoWaterClutch waits in the water before picking it back up (5 = 0.25 s)") \
-    X(bool, renderDangerousBlocks, true, "Highlight nearby dangerous blocks (lava, fire, magma, powder snow, cactus...) through walls") \
+    X(bool, renderMobs, false, "Mob ESP: outline hostile mobs through walls (red; creepers green, wardens purple)") \
+    X(int, renderMobsRadius, 48, "Mob ESP: how far away (blocks) mobs are outlined") \
+    X(bool, renderMobsPlayers, false, "Mob ESP: outline other players too (blue)") \
+    X(bool, renderMobsIgnoreDepth, true, "Mob ESP: draw the outlines through walls") \
+    X(bool, renderItems, false, "Item ESP: outline dropped items through walls (yellow)") \
+    X(int, renderItemsRadius, 32, "Item ESP: how far away (blocks) dropped items are outlined") \
+    X(bool, renderDangerousBlocks, true, "Highlight nearby dangerous blocks (lava, fire, spawners, shriekers, magma, powder snow, cactus...) through walls") \
     X(int, dangerousBlocksRadius, 16, "How far around the player renderDangerousBlocks looks, in blocks (4-32)") \
     X(int, dangerousBlocksRenderLimit, 256, "Most dangerous blocks highlighted at once (the closest ones)") \
     X(bool, dangerousBlocksIgnoreDepth, true, "Render the dangerous blocks through other blocks") \
@@ -70,11 +76,21 @@ struct Color {
     X(int, lookingAtHudX, 3, "Left edge of the lookingAtHud text, in scaled pixels from the window's left") \
     X(int, lookingAtHudY, 38, "Top edge of the lookingAtHud box, in scaled pixels from the window's top (the game's coordinates box starts at 50)") \
     X(bool, autoEat, true, "Eat from the hotbar whenever the food level drops below autoEatBelow, until full (works without #survival on)") \
+    X(bool, autoDefend, true, "During a task, fight hostile mobs within autoDefendRange with the best sword or axe in the hotbar, then go back to the task (wardens are run from, not fought)") \
+    X(int, autoDefendRange, 8, "autoDefend: how close (in blocks) a hostile mob must come before the bot fights it") \
+    X(int, autoDefendFleeBelow, 6, "autoDefend: below this health (out of 20) the bot runs from mobs instead of fighting") \
+    X(bool, autoDefendIdle, false, "autoDefend and autoHeal also act when no task is running (while you play yourself)") \
+    X(bool, autoHeal, true, "During a task, when health drops below autoHealBelow, eat and wait for health to come back to autoHealTo before going on") \
+    X(int, autoHealBelow, 12, "autoHeal starts when health (out of 20) drops below this") \
+    X(int, autoHealTo, 20, "autoHeal goes back to the task once health is this high (out of 20)") \
     X(int, autoEatBelow, 12, "autoEat starts below this food level (20 = full; 12 = more than 4 hunger bars lost)") \
     X(BlockList, gatherExclude, BlockList(), "Schematic materials #gather never collects (also set from the control panel)") \
     X(int, gatherDepositAtFreeSlots, 1, "#gather goes to its chest when this many or fewer inventory slots are free") \
     X(bool, gatherDepositOther, true, "When the inventory is still full after depositing materials, #gather also deposits other blocks and items (keeps tools, armor, food and throwaway blocks)") \
     X(int, gatherKeepThrowaway, 64, "Throwaway blocks (acceptableThrowawayItems) #gather keeps for pillaring and bridging") \
+    X(bool, gatherStoreInventoryFirst, true, "Gather: before going out, store the listed materials already in your inventory in the chests, so they are counted and cannot be used up as scaffolding") \
+    X(std::string, remoteWorldName, "", "Name under which a world without a local save (a Realm or server) keeps its Baritone data between visits (#world name)") \
+    X(StringList, gatherItems, StringList(), "Your own item list for #gather items (item=count entries), unrelated to a schematic") \
     X(std::string, gatherCraftTable, "", "Registered crafting table (#storage add) #gather crafts materials at; empty = crafted materials are only listed") \
     X(std::string, gatherCraftFurnace, "", "Registered furnace #gather smelts with (glass, stone, ingots); empty = no smelting") \
     X(int, gatherCraftBatch, 128, "Most of one crafted material #gather makes before storing it (1-576)") \
@@ -152,6 +168,7 @@ struct Color {
     X(bool, renderSelectionBoxes, true, "Render the boxes of blocks being broken/placed")                             \
     X(bool, renderSelection, true, "Render the #sel selection and the schematic being built")                         \
     X(bool, renderSelectionCorners, true, "Render the #sel pos1/pos2 corners")                                        \
+    X(bool, renderProtectedZones, true, "Outline #protect zones in purple: the zone's box, and a grid on its walls near you") \
     X(bool, buildIgnoreExisting, false, "Build: treat every non-air block as correct, only place in air")             \
     X(BlockList, buildIgnoreBlocks, BlockList(), "Build: blocks that are always correct where they are")              \
     X(BlockList, okIfAir, BlockList(), "Build: blocks the schematic wants that may stay air")                         \
@@ -255,6 +272,9 @@ struct Color {
     X(double, breakCorrectBlockPenaltyMultiplier, 10.0, "Build: cost multiplier for breaking a correct block") \
     X(double, placeIncorrectBlockPenaltyMultiplier, 2.0, "Build: cost multiplier for placing a wrong block") \
     X(bool, schematicOrientationX, false, "Build: the highest X is the origin") \
+    X(bool, schematicPreviewCorrect, true, "Schematic preview: outline blocks that are already right in green, as well as the ones still to do") \
+    X(int, schematicPreviewLimit, 2048, "Schematic preview: most blocks outlined at once, nearest first, problems before correct blocks (64-8192)") \
+    X(bool, schematicFaceLook, true, "Schematic: on load and move here, turn the schematic so its longest side points the way you face, running forward and left from its bottom-right corner (the block in front of you, or typed coordinates)") \
     X(bool, schematicOrientationY, false, "Build: the highest Y is the origin") \
     X(bool, schematicOrientationZ, false, "Build: the highest Z is the origin") \
     X(std::string, buildSchematicRotation, "NONE", "Build: NONE, CLOCKWISE_90, CLOCKWISE_180, COUNTERCLOCKWISE_90") \

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "baritone/api/PlayerContext.h"
+#include "baritone/Settings.h"
 #include "baritone/process/Process.h"
 #include "baritone/production/RecipePlanner.h"
 
@@ -24,7 +25,8 @@ public:
     struct Material {
         std::string item;                 // "minecraft:cobblestone"
         uint64_t required = 0;
-        uint64_t inChest = 0;             // last known chest contents at start + deposited since
+        uint64_t inChest = 0;             // what the chests hold (chest memory), refreshed as it changes
+        uint64_t inInventoryAtStart = 0;  // ours: what the inventory held when the gather started
         std::vector<std::string> blocks;  // what to mine for it; empty: needs crafting/smelting
         State state = State::Pending;
     };
@@ -59,6 +61,12 @@ public:
     // Blocks to mine for an item (only natural blocks with a dependable drop), empty when
     // the item has to be crafted or smelted.
     static std::vector<std::string> sourceBlocks(const std::string& item);
+    // #gather items: "oak_log 128, cobblestone iron_ore=64" -> ordered (item, count) pairs; a missing
+    // count is 64. Throws std::invalid_argument on a bad count.
+    static std::vector<std::pair<std::string, uint64_t>> parseItems(const std::vector<std::string>& words);
+    // The gatherItems setting (item=count entries) as requirements, and back.
+    static std::map<std::string, uint64_t> itemList(const StringList& entries);
+    static StringList itemEntries(const std::map<std::string, uint64_t>& items);
     static const char* stateName(State state);
 
 private:
@@ -77,7 +85,8 @@ private:
     std::optional<PathingCommand> finish();
     Material* find(const std::string& item);
 
-    bool planChestKnown_ = false;
+    std::vector<std::string> planUnscanned_;  // chests with no #storage scan yet: their contents are not counted
+    std::string chestList() const;           // 'A', 'B' and 'C'
     bool active_ = false, finishing_ = false, otherQueued_ = false, transferRunning_ = false;
     Phase phase_ = Phase::Gather;
     std::vector<Material> materials_;
@@ -94,6 +103,11 @@ private:
     std::optional<RecipeBook> recipes_;
     std::optional<BlockPos> table_, furnace_;
     std::optional<std::size_t> crafting_;
+    bool startStored_ = false;
+    std::vector<std::string> countedChests() const;
+    std::vector<std::string> scanQueue_;  // ours: unseen chests opened before gathering
+    bool scanning_ = false;
+    std::string scanName_;  // ours: inventory materials stored before the first trip
     bool craftStored_ = false;  // mined materials stored before this batch, so it cannot use them
 };
 

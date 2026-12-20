@@ -10,20 +10,8 @@
 
 namespace baritone {
 
-Color highlightColor(std::string_view name, std::size_t entry) {
-    static constexpr std::array<std::pair<std::string_view, Color>, 12> known{{
-        {"diamond", {60, 230, 255}},   {"emerald", {40, 220, 90}},  {"gold", {255, 215, 40}},
-        {"iron", {225, 180, 140}},     {"redstone", {255, 40, 40}}, {"lapis", {50, 90, 255}},
-        {"copper", {240, 120, 60}},    {"coal", {90, 90, 90}},      {"ancient_debris", {150, 90, 60}},
-        {"quartz", {245, 240, 230}},   {"spawner", {255, 60, 200}}, {"chest", {255, 160, 0}},
-    }};
-    for (const auto& [part, color] : known)
-        if (name.find(part) != std::string_view::npos) return color;
-    static constexpr std::array<Color, 8> palette{{
-        {255, 80, 220}, {80, 255, 200}, {255, 255, 120}, {140, 120, 255},
-        {120, 255, 80}, {255, 140, 120}, {80, 180, 255}, {255, 255, 255},
-    }};
-    return palette[entry % palette.size()];
+Color highlightColor(std::string_view, std::size_t) {
+    return {40, 255, 60};  // always green, whatever the block
 }
 
 std::vector<HighlightedBlock> findHighlightedBlocks(const WorldSnapshot& world, const std::vector<std::string>& names,

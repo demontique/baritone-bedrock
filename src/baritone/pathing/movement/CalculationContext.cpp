@@ -79,7 +79,7 @@ void CalculationContext::restrictTerrainChanges() {
 }
 
 double CalculationContext::costOfPlacingAt(int x, int y, int z, const BlockProps& current) const {
-    if (!permitsModify({x, y, z})) return costs::COST_INF;
+    if (!permitsPlace({x, y, z})) return costs::COST_INF;
     if (!allowPlace || y < bsi.minY() || y >= bsi.maxY()) return costs::COST_INF;
     if (current.hasFluid() && ((current.fluidLevel == 0 && !allowPlaceInFluidsSource) ||
         (current.fluidLevel != 0 && !allowPlaceInFluidsFlow))) return costs::COST_INF;

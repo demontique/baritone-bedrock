@@ -125,7 +125,9 @@ std::vector<RecipeChoice> visibleRecipes(LocalPlayer& player,std::string_view it
     return result;
 }
 namespace {
-constexpr std::ptrdiff_t kRecipeSelectionFlag = 0x13B7;
+// Set by the recipe-book tap thunk before it calls _handleRecipeSelect: +0x13B7 on 26.65,
+// +0x13C7 on 26.71 (the thunk's only `mov byte [screen+X], 1` followed by that call).
+constexpr std::ptrdiff_t kRecipeSelectionFlag = 0x13C7;
 constexpr int kInventorySize = 36;
 constexpr int kHotbarSize = 9;
 constexpr std::string_view kNoCraftSpace = "Free inventory space before crafting";
@@ -244,6 +246,14 @@ CraftDispatch craftTap(void* control, const Slot& target, const Slot& source, st
 }
 }
 
+std::string craftOutputPreview(LocalPlayer& player) {
+    auto* control = controller(player);
+    if (!control || captured) return {};
+    const auto* output = takeableStack(control, kCraftOutput);
+    if (!output || output->empty()) return {};
+    return std::string(output->item()->name());
+}
+
 CraftDispatch prepareCraftRecipe(LocalPlayer& player, const RecipeChoice& recipe) {
     auto* control = controller(player);
     const auto* models = containerModels(player);
@@ -265,8 +275,7 @@ CraftDispatch prepareCraftRecipe(LocalPlayer& player, const RecipeChoice& recipe
         return {{}, "Empty the crafting grid or free space for its ingredients"};
     auto* screen = craftingScreenController(control);
     if (!screen) return {{}, "Crafting screen is unavailable"};
-    // 26.70: the recipe-select handler has not been relocated yet (profile
-    // slot is 0). Never call through it; fail cleanly instead.
+    // A profile without the recipe-select handler (slot 0) never calls through it.
     if (!gameversion::profile().recipeSelect)
         return {{}, "Recipe-book crafting is not available on this game version yet"};
 

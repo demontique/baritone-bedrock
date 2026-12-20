@@ -212,6 +212,8 @@ void Bot::prepareTasks() {
         tasks_ = std::move(restored);
         try { baritone_->storage().load(worldDataPath("storage")); }
         catch (const std::exception& error) { chat::error(std::string("Could not load storage locations: ") + error.what()); }
+        try { baritone_->storage().loadContents(worldDataPath("storage_contents")); }  // ours: chest memory
+        catch (const std::exception& error) { chat::error(std::string("Could not load chest contents: ") + error.what()); }
     }
 }
 void Bot::tickTasks() {

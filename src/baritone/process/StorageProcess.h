@@ -1,10 +1,19 @@
 #pragma once
+#include <utility>
 #include <filesystem>
 #include <map>
 #include <deque>
 #include "baritone/api/PlayerContext.h"
 #include "baritone/process/Process.h"
 namespace baritone {
+class BlockStateInterface;
+// ours: the registered container whose double chest includes `clicked`, an unregistered chest
+// block that opened a 54-slot inventory. The halves of a double chest are side by side across
+// the way they face and face the same way. Of two such registered neighbours (a row of chests),
+// the one whose far side has no matching chest is the partner; when that does not settle it,
+// none (better unknown than another chest's contents under the wrong name).
+std::optional<std::string> doubleChestPartner(BlockStateInterface& bsi, const BlockPos& clicked,
+                                              const std::map<std::string, BlockPos>& locations);
 struct StorageObservation {
     std::map<std::string, int> items;
     int64_t observedAt = 0;
@@ -22,6 +31,14 @@ public:
     void scan(const std::string& location, bool returnToStart = true, bool skipWorkstations = false);
     void sort(const std::string& location, bool returnToStart = true);
     const std::map<std::string, StorageObservation>& observations() const { return observations_; }
+    // ours: chest memory. Contents seen when someone (the bot or you) had a registered container
+    // open; kept per world on disk so a reload does not forget them.
+    void record(const std::string& location, const std::vector<ContainerSlot>& slots);
+    // How many of `item` the named containers hold, counting a double chest registered twice once.
+    int stored(const std::vector<std::string>& locations, const std::string& item) const;
+    bool takeContentsChanged() { return std::exchange(contentsChanged_, false); }
+    void saveContents(const std::filesystem::path& file) const;
+    void loadContents(const std::filesystem::path& file);
     bool isActive() override;
     bool isTemporary() const override { return true; }
     double priority() const override { return 2; }
@@ -39,6 +56,8 @@ private:
     bool observedTransfer(const std::vector<ContainerSlot>& slots) const;
     std::optional<PlannedMove> sortMove(const std::vector<ContainerSlot>& slots);
     std::map<std::string, StorageObservation> observations_;
+    bool contentsChanged_ = false;
+    bool record(const std::string& location, const std::vector<ContainerSlot>& slots, bool);
     std::deque<PlannedMove> sortMoves_;
     ContainerSlot sentSource_, sentTarget_;
     int sourceAfter_ = 0, targetAfter_ = 0, operations_ = 0, warmup_ = 0;

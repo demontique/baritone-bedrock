@@ -1,12 +1,15 @@
 #include "baritone/process/BuilderProcess.h"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 
 #include "baritone/Baritone.h"
 #include "baritone/Settings.h"
 #include "baritone/pathing/movement/MovementHelper.h"
 #include "baritone/schematic/Orientation.h"
+#include "baritone/utils/DebugLog.h"
+#include "baritone/world/Protection.h"
 
 namespace baritone {
 
@@ -201,6 +204,7 @@ void BuilderProcess::build(std::string name, SchematicPtr schematic, BlockPos or
     schematic_ = std::move(schematic);
     schematic_->reset();
     origin_ = origin;
+    setBuildArea();
     paused_ = false;
     layer_ = s.startAtLayer;
     stopAtHeight_ = rawSize.y;
@@ -230,8 +234,16 @@ void BuilderProcess::build(std::string name, SchematicPtr schematic, BlockPos or
     stuckHere_.clear();
 }
 
+// ours: the schematic's box may be built in (and its wrong blocks broken) inside a protected zone
+void BuilderProcess::setBuildArea() {
+    if (!schematic_) { ProtectionExemptions::get().setBuildArea(std::nullopt); return; }
+    const auto size = schematic_->size();
+    ProtectionExemptions::get().setBuildArea(Selection{origin_, {origin_.x + size.x - 1, origin_.y + size.y - 1, origin_.z + size.z - 1}});
+}
+
 void BuilderProcess::onLostControl() {
-    ++session_; missingMaterials_.clear();
+    ++session_; missingMaterials_.clear(); idleTicks_ = 0;
+    ProtectionExemptions::get().setBuildArea(std::nullopt);
     incorrectPositions_.reset();
     fullScanPending_ = false;
     failedCalcs_ = 0;
@@ -706,6 +718,8 @@ GoalPtr BuilderProcess::assemble(CalculationContext& ctx, bool wholeInventory, b
     for (const BlockPos& p : outOfBounds) incorrectPositions_->erase(p);
     std::vector<GoalPtr> toBreak;
     for (const BlockPos& pos : breakable) toBreak.push_back(breakGoal(pos, ctx));
+    lastBreakGoals_ = breakable.size();
+    lastPlaceGoals_ = placeableList.size();
     std::vector<GoalPtr> toPlace;
     auto isPlaceable = [&](const BlockPos& p) {
         return std::ranges::any_of(placeableList, [&](const auto& e) { return e.first == p; });
@@ -743,7 +757,45 @@ GoalPtr BuilderProcess::assemble(CalculationContext& ctx, bool wholeInventory, b
 std::optional<PathingCommand> BuilderProcess::onTick(bool calcFailed, bool isSafeToCancel) {
     scanBudget_ = 4096;
     scanDeadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(2);
-    return tick(calcFailed, isSafeToCancel, 0);
+    actedThisTick_ = false;
+    lastReason_ = "";
+    auto command = tick(calcFailed, isSafeToCancel, 0);
+    reportStall(command);
+    return command;
+}
+
+// ours: the builder can sit still without a message (waiting on a path, aiming at a block it never
+// reaches, a scan that finds nothing). Every 5 s without a break or a place, write what it holds to
+// log.txt; after 15 s say once in chat that it is stuck and why.
+void BuilderProcess::reportStall(const std::optional<PathingCommand>& command) {
+    if (!schematic_) { idleTicks_ = 0; return; }
+    if (actedThisTick_) { idleTicks_ = 0; return; }
+    if (++idleTicks_ % 100 != 0) return;
+    const BlockPos feet = baritone_.playerFeet();
+    std::string nearest = "none";
+    if (incorrectPositions_ && !incorrectPositions_->empty()) {
+        const BlockPos* best = nullptr;
+        for (const auto& p : *incorrectPositions_) if (!best || p.distSq(feet) < best->distSq(feet)) best = &p;
+        if (auto* live = baritone_.liveContext()) {
+            const auto& current = live->props(best->x, best->y, best->z);
+            const auto want = getSchematic(best->x, best->y, best->z, current);
+            nearest = std::format("{} ({:.1f} away) is {} and should be {}", *best, std::sqrt(static_cast<double>(best->distSq(feet))),
+                                  current.name, !want ? "anything" : want->kind == DesiredBlock::Kind::Air ? "air" : want->name);
+        }
+    }
+    const char* type = !command ? "none" : command->type == PathingCommandType::RequestPause ? "pause"
+                     : command->type == PathingCommandType::CancelAndSetGoal ? "cancel-and-set-goal"
+                     : command->type == PathingCommandType::ForceRevalidateGoalAndPath ? "path" : "other";
+    const auto line = std::format(
+        "Builder idle {} s: {}; returned {} (goal {}); {} wrong positions kept, scan {} {}/{}; {} break goals, {} place goals; "
+        "pathing {}, failed calcs {}, on ground {}, paused {}; feet {}; nearest wrong {}",
+        idleTicks_ / 20, *lastReason_ ? lastReason_ : "planning", type, command && command->goal ? command->goal->toString() : "none",
+        incorrectPositions_ ? incorrectPositions_->size() : 0, fullScanPending_ ? "running" : "idle", fullScanCursor_,
+        static_cast<std::size_t>(schematic_->size().x) * schematic_->size().y * schematic_->size().z,
+        lastBreakGoals_, lastPlaceGoals_, baritone_.pathing().isPathing() ? "yes" : "no", failedCalcs_,
+        baritone_.player().onGround() ? "yes" : "no", paused_ ? "yes" : "no", feet, nearest);
+    debugLog(line);
+    if (idleTicks_ == 300) baritone_.logDirect("Build: nothing done for 15 s. " + line, true);
 }
 
 std::optional<PathingCommand> BuilderProcess::tick(bool calcFailed, bool isSafeToCancel, int recursions) {
@@ -756,7 +808,7 @@ std::optional<PathingCommand> BuilderProcess::tick(bool calcFailed, bool isSafeT
         else ticks_--;
         clickedLeftLastTick_ = false;
     }
-    if (paused_) return PathingCommand{nullptr, PathingCommandType::CancelAndSetGoal};
+    if (paused_) { lastReason_ = "paused"; return PathingCommand{nullptr, PathingCommandType::CancelAndSetGoal}; }
     CalculationContext& ctx = *baritone_.liveContext();
     ExecContext ec{baritone_.player(), ctx, baritone_.inventory(), baritone_.playerFeet()};
     MovementState& controls = baritone_.controls();
@@ -780,6 +832,7 @@ std::optional<PathingCommand> BuilderProcess::tick(bool calcFailed, bool isSafeT
         }
         layer_ = 0;
         origin_ = origin_ + repeat;
+        setBuildArea();
         incorrectPositions_.reset();
         if (!s.buildRepeatSneaky) {
             observedCompleted_.clear();
@@ -790,8 +843,10 @@ std::optional<PathingCommand> BuilderProcess::tick(bool calcFailed, bool isSafeT
     }
     // A partial scan with no mismatches is not proof the build is complete.
     // Yield to the next tick instead of scanning millions of matching cells now.
-    if (fullScanPending_ && incorrectPositions_->empty())
+    if (fullScanPending_ && incorrectPositions_->empty()) {
+        lastReason_ = "scanning the schematic for wrong blocks";
         return PathingCommand{nullptr, PathingCommandType::RequestPause};
+    }
     if (s.distanceTrim) trim();
 
     if (auto toBreak = toBreakNearPlayer(ec); toBreak && isSafeToCancel && baritone_.player().onGround()) {
@@ -802,11 +857,17 @@ std::optional<PathingCommand> BuilderProcess::tick(bool calcFailed, bool isSafeT
         if (ec.isLookingAt(pos) || ec.playerRotations().isReallyCloseTo(rot)) {
             controls.setInput(Input::ClickLeft, true);
             clickedLeftLastTick_ = true;
-        }
+            actedThisTick_ = true;
+            lastReason_ = "breaking a block in reach";
+        } else lastReason_ = "aiming at a block in reach but not looking at it yet";
         return PathingCommand{nullptr, PathingCommandType::CancelAndSetGoal};
     }
     std::vector<DesiredBlock> desirableOnHotbar;
-    if (searchForPlacables(ec, isSafeToCancel, desirableOnHotbar)) return PathingCommand{nullptr, PathingCommandType::CancelAndSetGoal};
+    if (searchForPlacables(ec, isSafeToCancel, desirableOnHotbar)) {
+        actedThisTick_ = true;  // placing (or about to)
+        lastReason_ = "placing";
+        return PathingCommand{nullptr, PathingCommandType::CancelAndSetGoal};
+    }
 
     if (s.allowInventory) {
         // Java: blocks the build needs that are only in the main inventory go to the hotbar,
@@ -831,6 +892,7 @@ std::optional<PathingCommand> BuilderProcess::tick(bool calcFailed, bool isSafeT
             for (int slot = 8; slot >= 0 && target < 0; --slot)
                 if (std::ranges::find(usefulSlots, slot) == usefulSlots.end()) target = slot;
             if (target >= 0 && !baritone_.inventory().requestSwapWithHotBar(i, target)) {
+                lastReason_ = "waiting to move a block from the inventory to the hotbar";
                 return PathingCommand{nullptr, PathingCommandType::RequestPause};
             }
             break;
@@ -847,6 +909,7 @@ std::optional<PathingCommand> BuilderProcess::tick(bool calcFailed, bool isSafeT
                 incorrectPositions_.reset();
                 return tick(calcFailed, isSafeToCancel, recursions + 1);
             }
+            lastReason_ = "no goal: nothing it can break or place";
             baritone_.logDirect("Cannot continue. Paused: use #resume to resume or #cancel to cancel", true);
             paused_ = true;
             return PathingCommand{nullptr, PathingCommandType::RequestPause};
@@ -863,6 +926,7 @@ std::optional<PathingCommand> BuilderProcess::tick(bool calcFailed, bool isSafeT
     } else if (baritone_.pathing().isPathing()) {
         failedCalcs_ = 0;
     }
+    lastReason_ = calcFailed ? "walking to the next block, but the last path calculation failed" : "walking to the next block";
     return PathingCommand{goal, PathingCommandType::ForceRevalidateGoalAndPath};
 }
 

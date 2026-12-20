@@ -35,7 +35,7 @@ std::map<std::string, std::string> latestFields;
 std::vector<std::string> commandHistory;
 int commandHistoryCursor = -1;
 enum Id { Send = 100, Stop, Pause, Resume, Go, Mine, Browse, Preview, Verify, Requirements, Repair, Clear,
-    Rotate0, Rotate90, Rotate180, Rotate270, MirrorX, MirrorNone, AddGoal, AddMine, AddBuild, AddWait, TaskRun, TaskPause, TaskList, Why, Doctor, WorkflowEditor, TexturedPreview, ExportReport, ManualBuild, TechnicalAudit, WorldMap,
+    Rotate0, Rotate90, Rotate180, Rotate270, RotateLeft, RotateRight, AllLayers, ClearWrong, MirrorX, MirrorNone, AddGoal, AddMine, AddBuild, AddWait, TaskRun, TaskPause, TaskList, Why, Doctor, WorkflowEditor, TexturedPreview, ExportReport, ManualBuild, TechnicalAudit, WorldMap,
     NavigationPage = 200, SchematicsPage, GatherPage, FeaturesPage, CommandsPage, WorkflowsPage, SettingsPage, ConsolePage, FlowApply = 600, MapGo = 750, MapStop,
     PresetWood = 800, PresetDiamond, PresetIron, PresetCoal, PresetStone,
     DirPlusX, DirMinusX, DirPlusZ, DirMinusZ,
@@ -43,10 +43,10 @@ enum Id { Send = 100, Stop, Pause, Resume, Go, Mine, Browse, Preview, Verify, Re
     ToggleBreak, TogglePlace, ToggleFreeLook, ToggleLogMovement, ToggleChunkCache, ToggleElytraJump,
     SettingsList, SettingsReset, SettingsSave, UnloadBot, BuildNow,
     ChipHelp, ChipDebug, ChipInv, ChipStop, LogClear, ToggleFluidsPlace,
-    GatherAll = 900, GatherMissing, GatherStop, GatherScan, GatherRead, GatherIncludeAll, GatherListId, GatherCraftSet, GatherCraftOff,
+    GatherAll = 900, GatherMissing, GatherStop, GatherScan, GatherRead, GatherIncludeAll, GatherListId, GatherCraftSet, GatherCraftOff, GatherItemsSave, GatherItemsStart,
     CommandPrev = 950, CommandNext, CommandInsert, CommandRun, CommandHelp, CommandSearchId, CommandViewId,
     UpdateCheck = 980, FullscreenToggle, AutoUpdateToggle, InjectDll, ReloadDll, UnloadDll,
-    FeatureAutoTool = 1000, FeatureSwitchBack, FeatureAutoEat, FeatureEatSet, FeatureClutch, FeatureClutchSet, FeatureDanger, FeatureBlockName, FeatureHighlightSet, FeaturePickup };
+    FeatureAutoTool = 1000, FeatureSwitchBack, FeatureAutoEat, FeatureEatSet, FeatureClutch, FeatureClutchSet, FeatureDanger, FeatureBlockName, FeatureHighlightSet, FeaturePickup, FeatureDefend, FeatureHeal, FeatureMobs, FeatureItems };
 std::string panelMessage;
 std::wstring wide(const std::string& text) {
     int n = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
@@ -61,6 +61,17 @@ std::wstring value(HWND control) {
     GetWindowTextW(control, out.data(), static_cast<int>(out.size())); out.pop_back(); return out;
 }
 std::string quoted(HWND control) { std::ostringstream out; out << std::quoted(utf8(value(control))); return out.str(); }
+// "A, B C" -> "\"A\" \"B C\"": the chest box holds one or more names separated by commas
+std::string quotedList(HWND control) {
+    std::ostringstream out;
+    std::stringstream names(utf8(value(control)));
+    for (std::string name; std::getline(names, name, ',');) {
+        name.erase(0, name.find_first_not_of(' '));
+        name.erase(name.find_last_not_of(' ') + 1);
+        if (!name.empty()) out << (out.tellp() > 0 ? " " : "") << std::quoted(name);
+    }
+    return out.str();
+}
 DWORD findMinecraft() {
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snapshot == INVALID_HANDLE_VALUE) return 0;
@@ -137,6 +148,9 @@ void action(int id) {
         case Preview: send("#schematic load " + quoted(fileBox) + " " + coordinates()); break;
         case Verify: send("#schematic verify"); break; case Requirements: send("#schematic requirements"); break; case Repair: send("#schematic repair"); break; case Clear: send("#schematic clear"); break;
         case Rotate0: send("#schematic rotate 0"); break; case Rotate90: send("#schematic rotate 90"); break; case Rotate180: send("#schematic rotate 180"); break; case Rotate270: send("#schematic rotate 270"); break;
+        case ClearWrong: send("#schematic clearwrong"); break;
+        case AllLayers: send("#schematic layer all"); send("#schematic preview on"); break;
+        case RotateLeft: send("#schematic rotate left"); break; case RotateRight: send("#schematic rotate right"); break;
         case MirrorX: send("#schematic mirror x"); break; case MirrorNone: send("#schematic mirror none"); break;
         case AddGoal: send("#task add goto " + coordinates()); break; case AddMine: send("#task add mine " + utf8(value(countBox)) + " " + quoted(itemBox)); break; case AddBuild: send("#task add build " + quoted(fileBox) + " " + coordinates()); break; case AddWait: send("#task add wait " + utf8(value(waitBox))); break;
         case TaskRun: send("#task resume"); break; case TaskPause: send("#task pause"); break; case TaskList: send("#task list"); break; case Why: send("#why"); break;
@@ -161,16 +175,23 @@ void action(int id) {
         case GatherAll: case GatherMissing: {
             const auto chest = utf8(value(chestBox));
             if (chest.empty()) { panelMessage = "Enter the name of a chest registered with #storage add"; InvalidateRect(window, nullptr, FALSE); break; }
-            send("#gather " + quoted(chestBox) + (id == GatherAll ? " full" : " remaining")); break;
+            send("#gather " + quotedList(chestBox) + (id == GatherAll ? " full" : " remaining")); break;
         }
         case GatherScan: {
             if (value(chestBox).empty()) { panelMessage = "Enter the chest name first"; InvalidateRect(window, nullptr, FALSE); break; }
-            send("#storage scan " + quoted(chestBox)); break;
+            send("#storage scan " + quotedList(chestBox)); break;
         }
         case GatherStop: send("#gather stop"); break;
         case GatherCraftSet: {
             if (value(craftTableBox).empty()) { panelMessage = "Enter a crafting table registered with #storage add"; InvalidateRect(window, nullptr, FALSE); break; }
             send("#gather craft " + quoted(craftTableBox) + (value(craftFurnaceBox).empty() ? std::string() : " " + quoted(craftFurnaceBox))); break;
+        }
+        case GatherItemsSave: case GatherItemsStart: {
+            const auto list = utf8(value(gatherItemsBox));
+            if (id == GatherItemsStart && value(chestBox).empty()) { panelMessage = "Enter the chest to store the items in"; InvalidateRect(window, nullptr, FALSE); break; }
+            if (list.empty()) send("#gather items clear"); else send("#gather items set " + list);
+            if (id == GatherItemsStart && !list.empty()) send("#gather items start " + quotedList(chestBox));
+            break;
         }
         case GatherCraftOff: SetWindowTextW(craftTableBox, L""); SetWindowTextW(craftFurnaceBox, L""); send("#gather craft off"); break;
         case CommandPrev: --commandPageIndex; fillCommandView(); break;
@@ -185,7 +206,11 @@ void action(int id) {
         case FeatureAutoEat: send("#set toggle autoEat"); break;
         case FeatureClutch: send("#set toggle autoWaterClutch"); break;
         case FeaturePickup: send("#set toggle waterClutchPickup"); break;
+        case FeatureDefend: send("#set toggle autoDefend"); break;
+        case FeatureHeal: send("#set toggle autoHeal"); break;
         case FeatureDanger: send("#set toggle renderDangerousBlocks"); break;
+        case FeatureMobs: send("#set toggle renderMobs"); break;
+        case FeatureItems: send("#set toggle renderItems"); break;
         case FeatureBlockName: send("#set toggle lookingAtHud"); break;
         case FeatureHighlightSet: {
             std::string list = utf8(value(highlightBox));
@@ -246,7 +271,7 @@ void refresh() {
         constexpr std::array visibleFields{"connection", "version", "world", "dimension", "position",
             "queue", "queue_progress", "activity", "latest", "schematic", "build_assistance", "allowBreak", "allowPlace", "production",
             "gather_state", "gather_chest", "gather_materials", "gather_exclude",
-            "manualAutoTool", "manualAutoToolSwitchBack", "autoEat", "autoEatBelow", "autoWaterClutch", "waterClutchMinFall"};
+            "manualAutoTool", "manualAutoToolSwitchBack", "autoEat", "autoEatBelow", "autoWaterClutch", "waterClutchMinFall", "autoDefend", "autoHeal"};
         const bool changed = std::any_of(visibleFields.begin(), visibleFields.end(), [&](const char* key) {
             return fields[key] != field(key);
         });

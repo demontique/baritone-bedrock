@@ -16,11 +16,11 @@ public:
     bool running() const { return future_.valid(); }
 
     void start(std::shared_ptr<const WorldSnapshot> world, BlockFilter filter, BlockPos center, std::size_t max,
-               int chunkRadius) {
+               int chunkRadius, bool modifiableOnly = false) {
         if (running() || !world) return;
         future_ = std::async(std::launch::async, [world = std::move(world), filter = std::move(filter), center, max,
-                                                  chunkRadius] {
-            return searchWorld(*world, filter, center, max, chunkRadius);
+                                                  chunkRadius, modifiableOnly] {
+            return searchWorld(*world, filter, center, max, chunkRadius, modifiableOnly);
         });
     }
 

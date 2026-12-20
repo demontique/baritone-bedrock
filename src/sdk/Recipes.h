@@ -5,6 +5,8 @@ struct RecipeChoice { std::string collection,item; int slot=0,count=0; };
 struct CraftDispatch { std::vector<int> requests; std::string_view error; };
 std::vector<RecipeChoice> visibleRecipes(LocalPlayer& player,std::string_view item = {});
 CraftDispatch prepareCraftRecipe(LocalPlayer& player, const RecipeChoice& recipe);
+// The item the crafting grid currently makes (the output slot), empty when none.
+std::string craftOutputPreview(LocalPlayer& player);
 CraftDispatch takeCraftOutput(LocalPlayer& player, std::string_view item);
 CraftDispatch storeCraftOutput(LocalPlayer& player, std::string_view item);
 bool discardInventoryStack(LocalPlayer& player,int slot,int count);

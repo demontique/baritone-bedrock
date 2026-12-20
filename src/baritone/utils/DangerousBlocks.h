@@ -12,7 +12,7 @@ namespace baritone {
 class BlockStateInterface;
 
 // ours: blocks that hurt or trap the player, highlighted through walls (renderDangerousBlocks).
-enum class DangerKind : uint8_t { None, Lava, Fire, Hazard };
+enum class DangerKind : uint8_t { None, Lava, Fire, Hazard, Spawner };  // Spawner: spawners and sculk shriekers
 
 DangerKind dangerKind(const BlockProps& props);
 

@@ -56,6 +56,7 @@ sdk::Color schematicTint(baritone::SchematicWorkspace::Difference difference, fl
     if (difference == D::Missing) return {0.1f, 0.9f, 1, alpha};
     if (difference == D::Wrong) return {1, 0.15f, 0.15f, alpha};
     if (difference == D::Remove) return {1, 0.65f, 0.1f, alpha};
+    if (difference == D::Correct) return {0.2f, 1, 0.3f, alpha * 0.55f};  // ours: already right, quieter than the problems
     return {0.6f, 0.6f, 0.6f, alpha * 0.5f};
 }
 
@@ -161,6 +162,29 @@ void addRegion(std::vector<Line>& out, const BlockPos& a, const BlockPos& b, sdk
     constexpr double e = 0.005;
     addBox(out, {std::min(a.x, b.x) - e, std::min(a.y, b.y) - e, std::min(a.z, b.z) - e},
            {std::max(a.x, b.x) + 1 + e, std::max(a.y, b.y) + 1 + e, std::max(a.z, b.z) + 1 + e}, c);
+}
+
+// ours: a #protect zone. Zones are big (a radius of 500 is a 1001-block box), so besides the box
+// itself the walls near the player get a grid: vertical lines every 4 blocks and horizontal ones
+// every 4 blocks of height, within 48 blocks of the player, so the edge is visible where you are.
+void addZone(std::vector<Line>& out, const BlockPos& lo, const BlockPos& hi, const std::optional<Vec3d>& player, sdk::Color c) {
+    addRegion(out, lo, hi, c);
+    if (!player) return;
+    constexpr int kReach = 48, kStep = 4, kHeight = 24;
+    const double x0 = lo.x, x1 = hi.x + 1.0, z0 = lo.z, z1 = hi.z + 1.0, ylo = lo.y, yhi = hi.y + 1.0;
+    const double y0 = std::max(ylo, std::floor(player->y) - kHeight), y1 = std::min(yhi, std::floor(player->y) + kHeight);
+    if (y0 >= y1) return;
+    auto grid = [&](bool alongX, double fixed) {  // the wall at x = fixed (alongX false) or z = fixed
+        const double near = alongX ? player->z : player->x;
+        if (std::abs(near - fixed) > kReach) return;
+        const double along = alongX ? player->x : player->z;
+        const double a0 = std::max(alongX ? x0 : z0, std::floor(along) - kReach), a1 = std::min(alongX ? x1 : z1, std::floor(along) + kReach);
+        if (a0 >= a1) return;
+        auto at = [&](double a, double y) { return alongX ? Vec3d{a, y, fixed} : Vec3d{fixed, y, a}; };
+        for (double a = std::ceil(a0 / kStep) * kStep; a <= a1; a += kStep) out.push_back({at(a, y0), at(a, y1), c});
+        for (double y = std::ceil(y0 / kStep) * kStep; y <= y1; y += kStep) out.push_back({at(a0, y), at(a1, y), c});
+    };
+    grid(true, z0); grid(true, z1); grid(false, x0); grid(false, x1);
 }
 
 // Java emitPathLine: the line through the block centers, and with renderPathAsLine off the
@@ -407,12 +431,28 @@ void PathRenderer::render(sdk::LevelRenderer* renderer, sdk::ScreenContext* scre
         if (s.renderDangerousBlocks && !f.dangers.empty()) {
             const std::size_t start = lines.size();
             for (const auto& d : f.dangers) {
-                const sdk::Color tint = d.kind == baritone::DangerKind::Lava   ? sdk::Color{1.0f, 0.25f, 0.05f, 0.55f}
-                                        : d.kind == baritone::DangerKind::Fire ? sdk::Color{1.0f, 0.6f, 0.0f, 0.6f}
-                                                                               : sdk::Color{1.0f, 0.9f, 0.2f, 0.6f};
+                const sdk::Color tint = d.kind == baritone::DangerKind::Lava      ? sdk::Color{1.0f, 0.25f, 0.05f, 0.55f}
+                                        : d.kind == baritone::DangerKind::Fire    ? sdk::Color{1.0f, 0.6f, 0.0f, 0.6f}
+                                        : d.kind == baritone::DangerKind::Spawner ? sdk::Color{0.15f, 1.0f, 0.25f, 0.8f}
+                                                                                  : sdk::Color{1.0f, 0.9f, 0.2f, 0.6f};
                 addBlockBox(lines, d.pos, tint, 0.002);
             }
             depthMode(lines, start, s.dangerousBlocksIgnoreDepth);
+        }
+        // ours: mob ESP, enemies through walls
+        if (!f.mobs.empty()) {
+            const std::size_t start = lines.size();
+            for (const auto& m : f.mobs) {
+                const sdk::Color tint = m.threat == baritone::MobThreat::Creeper ? sdk::Color{0.2f, 1.0f, 0.2f, 0.9f}
+                                        : m.threat == baritone::MobThreat::Warden ? sdk::Color{0.65f, 0.25f, 1.0f, 0.95f}
+                                        : m.threat == baritone::MobThreat::Neutral ? sdk::Color{1.0f, 0.6f, 0.1f, 0.85f}
+                                        : m.threat == baritone::MobThreat::Player ? sdk::Color{0.3f, 0.6f, 1.0f, 0.85f}
+                                        : m.threat == baritone::MobThreat::Item ? sdk::Color{1.0f, 0.9f, 0.15f, 0.9f}
+                                                                                  : sdk::Color{1.0f, 0.15f, 0.15f, 0.9f};
+                addBox(lines, m.lo, m.hi, tint);
+            }
+            widen(lines, start, 1.5);
+            depthMode(lines, start, s.renderMobsIgnoreDepth);
         }
         // ours: the block types picked with #highlight, through walls
         if (!f.highlighted.empty()) {
@@ -525,6 +565,11 @@ void PathRenderer::render(sdk::LevelRenderer* renderer, sdk::ScreenContext* scre
         }
         widen(lines, selectionLines, s.selectionLineWidth);
         depthMode(lines, selectionLines, s.renderSelectionIgnoreDepth);
+        const std::size_t zoneLines = lines.size();
+        if (s.renderProtectedZones)
+            for (const auto& [lo, hi] : f.protectedZones) addZone(lines, lo, hi, f.player, {0.72f, 0.3f, 1.0f, 0.85f});
+        widen(lines, zoneLines, s.selectionLineWidth);
+        depthMode(lines, zoneLines, false);
         const std::size_t clickLines = lines.size();
         if (f.clickTarget) addBlockBox(lines, *f.clickTarget, {0, 1, 1, 0.7f});
         if (f.assistedBlock) addBlockBox(lines,*f.assistedBlock,{1,0.9f,0.1f,0.9f},0.008);

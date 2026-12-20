@@ -97,8 +97,8 @@ std::vector<std::string> CommandManager::complete(std::string_view input) const 
         else if (name == "elytra" && words.size() == 2) candidates = {"reset", "repack", "supported"};
         else if (name == "click" && words.size() == 2) candidates = {"cancel", "here"};
         else if (name == "schematic" || name == "schematica" || name == "litematica") {
-            if (words.size() == 2) candidates = {"list", "load", "info", "move", "rotate", "mirror", "layer", "preview", "materials", "build", "clear"};
-            else if (words.size() == 3 && lower(words[1]) == "rotate") candidates = {"0", "90", "180", "270"};
+            if (words.size() == 2) candidates = {"list", "load", "info", "move", "rotate", "mirror", "layer", "preview", "materials", "build", "clear", "clearwrong"};
+            else if (words.size() == 3 && lower(words[1]) == "rotate") candidates = {"0", "90", "180", "270", "right", "left"};
             else if (words.size() == 3 && lower(words[1]) == "mirror") candidates = {"none", "x", "z"};
             else if (words.size() == 3 && lower(words[1]) == "preview") candidates = {"on", "off"};
             else if (words.size() == 3 && lower(words[1]) == "layer") candidates = {"all"};

@@ -22,8 +22,7 @@ struct HighlightedBlock {
 std::vector<HighlightedBlock> findHighlightedBlocks(const WorldSnapshot& world, const std::vector<std::string>& names,
                                                     BlockPos center, int radius, std::size_t limit);
 
-// The outline colour: ores get the colour of what they drop (diamond cyan, gold yellow...),
-// anything else a colour picked by its position in the list.
+// The outline colour: always green.
 Color highlightColor(std::string_view blockName, std::size_t entry);
 
 }  // namespace baritone

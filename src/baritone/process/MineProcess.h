@@ -6,6 +6,7 @@
 
 #include "baritone/cache/AsyncScan.h"
 #include "baritone/process/Process.h"
+#include "baritone/world/Protection.h"
 
 namespace baritone {
 
@@ -35,11 +36,19 @@ private:
     void warnIfNoPickaxe();
     std::vector<BlockPos> prune(CalculationContext& ctx, std::vector<BlockPos> locs, const std::vector<BlockPos>& dropped);
     bool plausibleToBreak(CalculationContext& ctx, const BlockPos& pos);
+    static std::optional<ProtectionPolicy::Zone> noBreakZoneAt(CalculationContext& ctx, const BlockPos& pos);
+    bool stoppedInZone_ = false;  // updateGoal already said why it stops
+    std::chrono::steady_clock::time_point lastZoneMessage_{};  // gather retries #mine: say it at most every 30 s
     bool internalMiningGoal(const BlockPos& pos, CalculationContext& ctx, const std::vector<BlockPos>& locs);
     GoalPtr coalesce(const BlockPos& loc, const std::vector<BlockPos>& locs, CalculationContext& ctx);
     std::vector<BlockPos> droppedItemsScan();
     void updateLoucaSystem();
     int countHave();
+    std::optional<PathingCommand> tick(bool calcFailed, bool isSafeToCancel);
+    // ours: like the builder, say why #mine stands still (every 5 s in log.txt, once in chat at 15 s)
+    void reportStall(const std::optional<PathingCommand>& command, bool calcFailed);
+    int idleTicks_ = 0, lastHave_ = -1, failedCalcs_ = 0, startHave_ = -1;
+    BlockPos lastFeet_{};
 
     std::optional<BlockFilter> filter_;
     int desiredQuantity_ = 0;

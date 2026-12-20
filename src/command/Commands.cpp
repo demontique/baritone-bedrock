@@ -340,9 +340,14 @@ void registerAll(CommandManager& manager, Bot& bot) {
                      }
                      if (blocks.empty()) throw CommandError("Specify at least one block");
                      baritone::BlockFilter filter(blocks);
-                     chat::info(std::format("Mining {}{}", filter.toString(),
-                                            quantity > 0 ? std::format(" ({} requested)", quantity) : ""));
-                     bot.baritone().mine().mine(quantity, std::move(filter));
+                     // ours: the amount is how many MORE to mine. Java counts what is already in the
+                     // inventory, so "#mine 196 andesite" while carrying 237 finished at once.
+                     int have = 0;
+                     for (const auto& drop : filter.dropNames()) have += bot.baritone().player().countItem(drop);
+                     chat::info(quantity > 0 ? std::format("Mining {} more {} (you have {}; stops at {})", quantity,
+                                                           filter.toString(), have, have + quantity)
+                                             : std::format("Mining {}", filter.toString()));
+                     bot.baritone().mine().mine(quantity > 0 ? have + quantity : 0, std::move(filter));
                  }});
 
     // Java PickupCommand
@@ -1148,7 +1153,9 @@ void registerAll(CommandManager& manager, Bot& bot) {
         chat::info(std::format("{} entities", list.size()));
         for (std::size_t i = 0; i < list.size() && i < 10; ++i) {
             const auto& e = list[i];
-            chat::info(std::format("{} {} at {:.1f} {:.1f} {:.1f}", e.type, e.name, e.position.x, e.position.y, e.position.z));
+            chat::info(std::format("{} {} at {:.1f} {:.1f} {:.1f}{}{}{}", e.type.empty() ? "(no type)" : e.type, e.name,
+                e.position.x, e.position.y, e.position.z, e.isPlayer ? " player" : "", e.dead ? " dead" : "",
+                e.health ? std::format(" health {:.0f}", *e.health) : std::string{}));
         }
     }});
 
@@ -1353,7 +1360,25 @@ void registerAll(CommandManager& manager, Bot& bot) {
         if (call.result && mem::isReadable(call.result, 8)) hexDump(std::format("vt{}@{},{},{}", index, pos.x, pos.y, pos.z), call.result, bytes);
     }});
 
-    manager.add({{"world"}, "world", "Dev: show world snapshot state", [](const Args&) {
+    manager.add({{"world"}, "world [name <name> | name off]", "Name a Realm or server so its Baritone data is kept between visits; without arguments, show the world snapshot state", [](const Args& args) {
+        if (!args.empty() && args[0] == "name") {
+            auto& bot = Bot::get();
+            std::string name;
+            for (std::size_t i = 1; i < args.size(); ++i) name += (i > 1 ? " " : "") + args[i];
+            if (args.size() == 1) {
+                const auto& current = baritone::Settings::get().remoteWorldName;
+                chat::info(current.empty() ? "No name set: Realms and servers keep their data for one visit. #world name <name> keeps it."
+                    : std::format("Realms and servers keep their data as '{}'{}", current, bot.worldIsLocal() ? " (this world is a local save, so it uses its own)" : ""));
+                return;
+            }
+            if (name == "off") name.clear();
+            try { bot.setRemoteWorldName(name); }
+            catch (const std::invalid_argument& error) { throw CommandError(error.what()); }
+            if (name.empty()) chat::info("World name cleared: from the next visit Realms and servers keep their data for one visit only");
+            else if (bot.worldIsLocal()) chat::info(std::format("Saved. '{}' is used on Realms and servers; this world is a local save and keeps its own data", name));
+            else chat::info(std::format("This world's data is now kept as '{}', with what you registered this visit. Next time it loads automatically", name));
+            return;
+        }
         auto& tracker = platform::WorldTracker::get();
         auto snap = tracker.snapshot();
         auto* client = sdk::ClientInstance::get();

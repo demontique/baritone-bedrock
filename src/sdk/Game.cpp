@@ -241,6 +241,31 @@ std::string Level::name() const {
     return name;
 }
 
+bool Actor::plainName(const std::string& text) {
+    return !text.empty() && std::ranges::all_of(text, [](char ch) {
+        return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '.' || ch == '/';
+    });
+}
+
+// An MSVC std::string (32 bytes: inline buffer or pointer, size, capacity) holding
+// "namespace:name", optionally followed by "<init event>" as in fullName.
+std::string Actor::scanIdentifier(const void* component, std::size_t span) {
+    const auto* base = static_cast<const uint8_t*>(component);
+    for (std::size_t offset = 0; offset + sizeof(std::string) <= span; offset += 8) {
+        if (!mem::isReadable(base + offset, sizeof(std::string))) break;
+        const auto& value = *reinterpret_cast<const std::string*>(base + offset);
+        if (value.size() < 3 || value.size() > 160 || value.capacity() < value.size() || value.capacity() > 4096 ||
+            !mem::isReadable(value.data(), value.size())) continue;
+        std::string text(value.data(), value.size());
+        if (const auto event = text.find('<'); event != std::string::npos) text.resize(event);
+        const auto colon = text.find(':');
+        if (colon == std::string::npos || colon == 0 || colon + 1 >= text.size()) continue;
+        if (!plainName(text.substr(0, colon)) || !plainName(text.substr(colon + 1))) continue;
+        return text;
+    }
+    return {};
+}
+
 std::string Level::stringAt(std::ptrdiff_t offset) const {
     if (offset < 0 || !mem::isReadable(this, offset + sizeof(std::string))) return {};
     const auto& value = mem::member<std::string>(this, offset);

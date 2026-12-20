@@ -31,11 +31,25 @@ void LogisticsProcess::start(std::map<std::string, int> targets, std::string sou
     });
     begin(std::move(source), needsSupply); targets_ = std::move(normalized); equip_ = std::move(equip);
 }
+void LogisticsProcess::start(std::map<std::string, int> targets, const std::vector<std::string>& sources) {
+    for (const auto& name : sources)
+        if (!baritone_.storage().locations().contains(name)) throw std::invalid_argument("Unknown storage location '" + name + "'");
+    start(std::move(targets));
+    std::erase_if(sources_, [&](const std::string& name) { return std::ranges::find(sources, name) == sources.end(); });
+}
 void LogisticsProcess::survey(std::string source) {
     const bool all = source.empty();
     begin(std::move(source));
     survey_ = true;
     surveyAll_ = all;
+}
+void LogisticsProcess::survey(const std::vector<std::string>& sources) {
+    for (const auto& name : sources)
+        if (!baritone_.storage().locations().contains(name)) throw std::invalid_argument("Unknown storage location '" + name + "'");
+    begin({});
+    std::erase_if(sources_, [&](const std::string& name) { return std::ranges::find(sources, name) == sources.end(); });
+    survey_ = true;
+    surveyAll_ = false;
 }
 bool LogisticsProcess::isActive() { return active_ && !baritone_.pauser().paused(); }
 void LogisticsProcess::onLostControl() {

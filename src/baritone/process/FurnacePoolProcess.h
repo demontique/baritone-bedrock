@@ -15,7 +15,7 @@ public:
     bool succeeded() const{return succeeded_;}
     const auto& failure() const{return failure_;}
 private:
-    struct Station {BlockPos pos;int count=0,fuel=0,inputSubmitted=0,fuelSubmitted=0;bool collected=false,done=false;};
+    struct Station {BlockPos pos;int count=0,fuel=0,inputSubmitted=0,fuelSubmitted=0;bool collected=false,done=false,surveyLogged=false;int existingFuel=0;};  // existingFuel: our fuel already in the furnace, used and left there
     enum class Phase {Survey,Input,Fuel,Collect,ReturnFuel,Return};
     enum class Pending {None,Input,Fuel,Output,UnusedFuel};
     std::vector<Station> stations_;

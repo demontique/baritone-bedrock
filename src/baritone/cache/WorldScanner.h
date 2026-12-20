@@ -37,12 +37,14 @@ private:
 
 // Finds the closest blocks matching a filter in the loaded chunks (Baritone's
 // WorldScanner.scanChunkRadius). Thread-safe: only reads the snapshot.
+// modifiableOnly (ours): leave out blocks inside protected zones that forbid breaking, before
+// keeping the closest `max` (else a protected area near the player hides everything outside it).
 std::vector<BlockPos> scanLoadedChunks(const WorldSnapshot& world, const BlockFilter& filter, const BlockPos& center,
-                                       std::size_t max, int maxChunkRadius);
+                                       std::size_t max, int maxChunkRadius, bool modifiableOnly = false);
 
 // Loaded chunks + tracked blocks of the long-distance cache in the regions around
 // (MineProcess.searchWorld). Closest first. Thread-safe; may read cache files.
 std::vector<BlockPos> searchWorld(const WorldSnapshot& world, const BlockFilter& filter, const BlockPos& center,
-                                  std::size_t max, int maxChunkRadius);
+                                  std::size_t max, int maxChunkRadius, bool modifiableOnly = false);
 
 }  // namespace baritone

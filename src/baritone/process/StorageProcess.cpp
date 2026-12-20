@@ -8,11 +8,57 @@
 #include <iomanip>
 #include <ctime>
 #include <tuple>
+#include "baritone/world/BlockStateInterface.h"
+#include <utility>
 namespace baritone {
+std::optional<std::string> doubleChestPartner(BlockStateInterface& bsi, const BlockPos& clicked,
+                                              const std::map<std::string, BlockPos>& locations) {
+    const BlockProps& here = bsi.props(clicked.x, clicked.y, clicked.z);
+    if (!here.name.ends_with("chest")) return std::nullopt;
+    auto facing = [](const BlockProps& p) -> std::string {
+        for (const auto& [k, v] : p.states)
+            if (k == "minecraft:cardinal_direction" || k == "facing_direction") return v;
+        return {};
+    };
+    const std::string face = facing(here);
+    auto sameChest = [&](const BlockPos& p) {
+        const BlockProps& other = bsi.props(p.x, p.y, p.z);
+        return other.name == here.name && facing(other) == face;
+    };
+    // the axis the two halves sit along: across the facing (unknown facing: both)
+    const bool northSouth = face == "north" || face == "south" || face == "2" || face == "3";
+    const bool eastWest = face == "east" || face == "west" || face == "4" || face == "5";
+    // the chest blocks beside it on that axis; it pairs with the only one, or with the only one
+    // that has no other chest beyond it (in a row of chests, that one is free to pair)
+    std::vector<BlockPos> beside, free;
+    for (const auto [dx, dz] : {std::pair{1, 0}, std::pair{-1, 0}, std::pair{0, 1}, std::pair{0, -1}}) {
+        if ((northSouth && dz != 0) || (eastWest && dx != 0)) continue;
+        const BlockPos n{clicked.x + dx, clicked.y, clicked.z + dz};
+        if (!sameChest(n)) continue;
+        beside.push_back(n);
+        if (!sameChest({n.x + dx, n.y, n.z + dz})) free.push_back(n);
+    }
+    std::optional<BlockPos> partner;
+    if (beside.size() == 1) partner = beside.front();
+    else if (free.size() == 1) partner = free.front();
+    if (!partner) return std::nullopt;
+    for (const auto& [name, pos] : locations)
+        if (pos == *partner) return name;
+    return std::nullopt;
+}
+
 void StorageProcess::addLocation(std::string name, BlockPos position) {
     if (name.empty() || name.size() > 128 || name.find_first_of("\r\n") != std::string::npos || locations_.size() >= 256)
         throw std::invalid_argument("Storage names must be 1..128 characters; at most 256 locations");
     if (locations_.contains(name)) throw std::invalid_argument("Storage location already exists");
+    // ours: a second name for a container already registered shares what was seen in it
+    for (const auto& [other, at] : locations_)
+        if (at == position)
+            if (const auto seen = observations_.find(other); seen != observations_.end()) {
+                observations_[name] = seen->second;
+                contentsChanged_ = true;
+                break;
+            }
     locations_.emplace(std::move(name), position);
 }
 void StorageProcess::removeLocation(const std::string& name) {
@@ -72,14 +118,82 @@ std::string StorageProcess::displayName() const {
     if (mode_ != Mode::Transfer) return std::string(mode_ == Mode::Scan ? "Inspecting " : "Sorting ") + location_;
     return std::format("Storage {} {}: {}/{}", withdraw_ ? "withdraw" : "deposit", item_, requested_ - remaining_, requested_);
 }
-bool StorageProcess::observe(const std::vector<ContainerSlot>& slots) {
+bool StorageProcess::observe(const std::vector<ContainerSlot>& slots) { return record(location_, slots, true); }
+bool StorageProcess::record(const std::string& location, const std::vector<ContainerSlot>& slots, bool) {
     StorageObservation current; current.observedAt = std::time(nullptr);
     for (const auto& slot : slots) if (storageSlot(slot)) {
         ++current.slots;
         if (!slot.stack.empty()) current.items[slot.stack.name] += slot.stack.count;
     }
-    if (!current.slots) return false;
-    observations_[location_] = std::move(current); return true;
+    const auto at = locations_.find(location);
+    if (!current.slots || at == locations_.end()) return false;
+    // ours: every name registered for this same block sees the same contents
+    for (const auto& [name, pos] : locations_) {
+        if (pos != at->second) continue;
+        auto& previous = observations_[name];
+        if (previous.items != current.items || previous.slots != current.slots) contentsChanged_ = true;
+        previous = current;
+    }
+    return true;
+}
+void StorageProcess::record(const std::string& location, const std::vector<ContainerSlot>& slots) { record(location, slots, true); }
+int StorageProcess::stored(const std::vector<std::string>& names, const std::string& item) const {
+    // Both halves of a double chest open the same 54 slots: when two adjacent registered
+    // containers were both seen as 54-slot inventories, count only the first.
+    std::vector<BlockPos> counted;
+    int total = 0;
+    for (const auto& name : names) {
+        const auto seen = observations_.find(name);
+        const auto at = locations_.find(name);
+        if (seen == observations_.end() || at == locations_.end()) continue;
+        if (std::ranges::find(counted, at->second) != counted.end()) continue;  // two names, one block
+        const bool twin = seen->second.slots == 54 && std::ranges::any_of(counted, [&](const BlockPos& p) {
+            const int dx = std::abs(p.x - at->second.x), dz = std::abs(p.z - at->second.z);
+            return p.y == at->second.y && dx + dz == 1 && [&] {
+                for (const auto& [other, observation] : observations_)
+                    if (auto o = locations_.find(other); o != locations_.end() && o->second == p) return observation.slots == 54;
+                return false;
+            }();
+        });
+        if (twin) continue;
+        counted.push_back(at->second);
+        if (const auto count = seen->second.items.find(item); count != seen->second.items.end()) total += count->second;
+    }
+    return total;
+}
+void StorageProcess::saveContents(const std::filesystem::path& file) const {
+    std::filesystem::create_directories(file.parent_path()); auto tmp = file; tmp += ".tmp";
+    std::ofstream out(tmp); out << "BARITONE_STORAGE_CONTENTS 1\n";
+    for (const auto& [name, seen] : observations_) {
+        out << std::quoted(name) << ' ' << seen.observedAt << ' ' << seen.slots << ' ' << seen.items.size();
+        for (const auto& [item, count] : seen.items) out << ' ' << std::quoted(item) << ' ' << count;
+        out << '\n';
+    }
+    out.close(); if (!out) throw std::runtime_error("Could not save chest contents"); std::filesystem::rename(tmp, file);
+}
+void StorageProcess::loadContents(const std::filesystem::path& file) {
+    if (!std::filesystem::exists(file)) return;
+    if (std::filesystem::file_size(file) > 4 * 1024 * 1024) throw std::invalid_argument("Chest contents file is too large");
+    std::ifstream in(file); std::string magic; int version;
+    if (!(in >> magic >> version) || magic != "BARITONE_STORAGE_CONTENTS" || version != 1) throw std::invalid_argument("Invalid chest contents file");
+    std::map<std::string, StorageObservation> parsed;
+    while (in >> std::ws && in.peek() != EOF) {
+        std::string name; StorageObservation seen; std::size_t kinds = 0;
+        if (!(in >> std::quoted(name) >> seen.observedAt >> seen.slots >> kinds) || kinds > 4096) throw std::invalid_argument("Invalid chest contents entry");
+        for (std::size_t i = 0; i < kinds; ++i) {
+            std::string item; int count = 0;
+            if (!(in >> std::quoted(item) >> count) || count < 0) throw std::invalid_argument("Invalid chest contents entry");
+            seen.items[item] = count;
+        }
+        if (locations_.contains(name)) parsed[name] = std::move(seen);  // only registered containers
+    }
+    // ours: a name registered for a block another name was seen under shares those contents
+    for (const auto& [name, pos] : locations_) {
+        if (parsed.contains(name)) continue;
+        for (const auto& [other, at] : locations_)
+            if (at == pos && parsed.contains(other)) { parsed[name] = parsed[other]; break; }
+    }
+    observations_ = std::move(parsed);
 }
 bool StorageProcess::issue(const ContainerSlot& source, const ContainerSlot& target, int count) {
     if (!baritone_.player().transferContainerItem(source, target, count)) return false;

@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <array>
 #include <optional>
 #include <map>
@@ -60,7 +61,15 @@ public:
         for (const auto& r:recipeOptions) if (item.empty() || r.item==item) result.push_back(r);
         return result;
     }
-    bool craftRecipe(const baritone::RecipeOption& recipe) override { lastCraft=recipe; ++craftRequests; crafting=baritone::TransferState::Pending; return true; }
+    bool craftRecipe(const baritone::RecipeOption& recipe) override {
+        lastCraft=recipe; ++craftRequests; crafting=baritone::TransferState::Pending;
+        if (onGridCraft) { onGridCraft(); crafting=baritone::TransferState::Accepted; }
+        return true;
+    }
+    // grid crafting: what the filled test grid makes, and what taking it does
+    std::function<std::string()> gridOutput;
+    std::function<void()> onGridCraft;
+    std::string craftOutputPreview() const override { return gridOutput ? gridOutput() : std::string(); }
     baritone::TransferState craftState() const override { return crafting; }
     std::string craftError() const override { return "Craft request refused by test server"; }
     bool interactEntity(uint64_t id) override {

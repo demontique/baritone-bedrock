@@ -33,6 +33,7 @@ public:
     std::shared_ptr<const ProtectionPolicy> protection;
     void restrictTerrainChanges();
     bool permitsModify(BlockPos p) const { return !movementOnly && (!protection || protection->permitsModify(p)); }
+    bool permitsPlace(BlockPos p) const { return !movementOnly && (!protection || protection->permitsPlace(p)); }  // ours
     bool permitsSegment(BlockPos a, BlockPos b) const { return !protection || protection->permitsSegment(a, b); }
 
     StateId get(int x, int y, int z) { return bsi.get(x, y, z); }

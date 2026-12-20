@@ -320,7 +320,9 @@ bool GamePlayerContext::actOnEntity(uint64_t id, bool attack) {
             std::abs(target.x)>30000000 || std::abs(target.z)>30000000 || std::abs(target.y)>1000000) return false;
         if ((target - eye).lengthSq() > blockReachDistance() * blockReachDistance()) return false;
         const BlockPos pos{int(std::floor(target.x)), int(std::floor(box.min.y)), int(std::floor(target.z))};
-        if (auto policy = world->protection(); policy && !policy->permitsModify(pos)) return false;
+        // ours: a modify zone keeps its blocks, not its mobs (autoDefend fights in a protected base;
+        // animal farming checks the zone itself); a "both" zone still refuses
+        if (auto policy = world->protection(); policy && !policy->permitsPlace(pos)) return false;
         baritone::BlockStateInterface blocks(world);
         auto aim = baritone::rotation_utils::calcRotationFromVec3d(eye, target, rotation());
         auto block = baritone::rayTrace(blocks, eye, aim, blockReachDistance());
@@ -462,7 +464,7 @@ bool GamePlayerContext::openContainerAt(BlockPos pos) {
     if (containerOpening_) return containerOpening_->first == pos;
     if (containerOpen()) { transferError_ = "Close the current container before starting automatic storage"; return false; }
     auto world = WorldTracker::get().snapshot(); if (!world) return false;
-    if (auto policy = world->protection(); policy && !policy->permitsModify(pos)) { transferError_ = "Container is in a protected area"; return false; }
+    if (auto policy = world->protection(); policy && !policy->permitsPlace(pos)) { transferError_ = "Container is in a protected area (entry and changes)"; return false; }
     const auto target = baritone::Vec3d::center(pos);
     if ((target - eyePosition()).lengthSq() > blockReachDistance() * blockReachDistance()) return false;
     const auto* block = region_->getBlock(toSdk(pos)); if (!block) return false;
@@ -476,11 +478,13 @@ bool GamePlayerContext::openContainerAt(BlockPos pos) {
     baritone::BlockStateInterface blocks(world);
     auto aim = baritone::rotation_utils::calcRotationFromVec3d(eyePosition(), target, rotation());
     auto hit = baritone::rayTrace(blocks, eyePosition(), aim, blockReachDistance());
-    if ((!hit || hit->pos != pos) && name.ends_with("shulker_box")) {
-        // A block stacked on the box can hide its center while its side is still visible.
-        for (auto face : baritone::kHorizontals) {
+    if (!hit || hit->pos != pos) {
+        // A neighbouring block (a table next to a furnace, a block on a shulker box) can hide the
+        // center while a face is still visible: aim at the face centers too.
+        for (auto face : {baritone::Direction::Up, baritone::Direction::North, baritone::Direction::South,
+                          baritone::Direction::East, baritone::Direction::West, baritone::Direction::Down}) {
             const auto offset = baritone::offsetOf(face);
-            const auto side = target + baritone::Vec3d{offset.x * 0.49, 0, offset.z * 0.49};
+            const auto side = target + baritone::Vec3d{offset.x * 0.49, offset.y * 0.49, offset.z * 0.49};
             aim = baritone::rotation_utils::calcRotationFromVec3d(eyePosition(), side, rotation());
             hit = baritone::rayTrace(blocks, eyePosition(), aim, blockReachDistance());
             if (hit && hit->pos == pos) break;
@@ -525,7 +529,8 @@ std::vector<baritone::ContainerSlot> GamePlayerContext::containerSlots() const {
     for (const auto& view : sdk::openContainerViews(*player_)) {
         if (view.networkName != 7 && view.networkName != 30 && view.networkName != 58 &&
             view.networkName != 24 && view.networkName != 25 && view.networkName != 26 && view.networkName != 45 && view.networkName != 46 &&
-            view.networkName != 0 && view.networkName != 1 && view.networkName != 2 && view.networkName != 50 && view.networkName != 51 && view.networkName != 52) continue;
+            view.networkName != 0 && view.networkName != 1 && view.networkName != 2 && view.networkName != 50 && view.networkName != 51 && view.networkName != 52 &&
+            view.networkName != 13) continue;  // 13: crafting grid input (grid crafting)
         for (int i = 0; i < view.size; ++i) {
             auto ref = sdk::containerSlotRef(*player_, view.name, i);
             uint32_t dynamic = 0; std::memcpy(&dynamic, ref.name.data() + 4, sizeof(dynamic));
@@ -548,6 +553,9 @@ bool GamePlayerContext::transferContainerItem(const baritone::ContainerSlot& sou
     Transfer transfer; transfer.id = id; transfer.count = count; transfer.fromCount = before; transfer.toCount = after;
     transfer.sent = tick_; transfer.source = a; transfer.target = b; transfer.snapshot = std::move(snapshot); transfer_ = std::move(transfer);
     transferState_ = baritone::TransferState::Pending; transferError_.clear(); return true;
+}
+std::string GamePlayerContext::craftOutputPreview() const {
+    return player_ && containerOpen() ? sdk::craftOutputPreview(*player_) : std::string();
 }
 std::vector<baritone::RecipeOption> GamePlayerContext::recipes(std::string_view item) const {
     std::vector<baritone::RecipeOption> result;
@@ -708,6 +716,11 @@ std::vector<baritone::EntityInfo> GamePlayerContext::readEntities() const {
         e.type = actor->identifier();
         e.isPlayer = actor->isPlayer();
         e.isItem = actor->isItem();
+        {
+            const auto& box = actor->aabbShape()->box;  // ours: mob ESP draws the real size
+            const double w = std::max(box.max.x - box.min.x, box.max.z - box.min.z), h = box.max.y - box.min.y;
+            if (std::isfinite(w) && std::isfinite(h) && w > 0.05 && w < 16 && h > 0.05 && h < 16) { e.width = w; e.height = h; }
+        }
         e.baby = actor->dataFlag(11); e.inLove = actor->dataFlag(7);
         e.tamed = actor->dataFlag(28); e.saddled = actor->dataFlag(8); e.dead = actor->isDead();
         if (auto health = actor->attribute("minecraft:health")) e.health = health->value;
@@ -787,10 +800,19 @@ void GamePlayerContext::stopBreaking() {
 }
 
 void GamePlayerContext::useItemOn(const BlockPos& pos, baritone::Direction face, const Vec3d&) {
-    if (auto world = WorldTracker::get().snapshot(); world) {
-        if (auto policy = world->protection(); policy && (!policy->permitsModify(pos) || !policy->permitsModify(pos.offset(face)))) return;
-    }
     baritone::HotbarStack held = hotbar(selectedSlot());
+    if (auto world = WorldTracker::get().snapshot(); world) {
+        if (auto policy = world->protection()) {
+            if (held.isBlock) {
+                // ours: placing a block only changes the spot it lands in; the clicked block stays.
+                // The bot may place inside a modify zone, and may later break what it placed.
+                baritone::BlockStateInterface blocks(world);
+                const auto target = baritone::ActionHistory::placementTarget(pos, face, blocks.props(pos.x, pos.y, pos.z));
+                if (!policy->permitsPlace(target)) return;
+                if (!policy->permitsModify(target)) baritone::ProtectionExemptions::get().notePlaced(target);
+            } else if (!policy->permitsModify(pos) || !policy->permitsModify(pos.offset(face))) return;
+        }
+    }
     if (held.isBlock && actionObserver_) {
         auto& tracker = WorldTracker::get(); tracker.refreshAround(pos,0);
         if (auto world = tracker.snapshot()) {

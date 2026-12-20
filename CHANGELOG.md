@@ -2,6 +2,157 @@
 
 All notable changes to Baritone Bedrock. Versions follow [semantic versioning](https://semver.org/).
 
+## 1.13.1
+
+- `#mine <amount> <block>` mines that many more than you already carry. It used to count the
+  inventory (as Java Baritone does), so `#mine 196 andesite` with 237 on you finished at once.
+- Protected zones are drawn in purple (`renderProtectedZones`, on): the zone's box, plus a grid on
+  its walls within 48 blocks of you, so you can see where the edge is.
+- `#mine` says why it stands still: every 5 s in log.txt, and once in chat after 15 s with no
+  block mined and no movement (known targets, the nearest and whether it is protected, the goal,
+  pathing, free inventory slots, the protected zone you stand in).
+- Chest memory: opening the unregistered half of a double chest updates only the registered
+  chest it really pairs with (same facing, side by side across it, and in a row of chests the
+  one with no chest beyond it), and only for a 54-slot inventory. Before, any chest next to a
+  registered one counted, so opening the next double chest in a row overwrote its neighbour.
+- A container registered under two names (`chest1` and later `church1` on the same block) is one
+  container: opening it updates every name, a new name starts with what was already seen, and a
+  list naming both counts it once. Before, only the alphabetically first name was ever updated.
+- `live_items.json` in the data folder: your inventory and the remembered contents of every
+  registered container (with which halves are the same double chest), rewritten every 2 s at most
+  when something changed. The church materials page, installed as a desktop app, reads it.
+- `#mine` (and gather) respects protected zones before it picks targets: the block search leaves out
+  blocks in zones that forbid breaking, then keeps the closest 64. Before, standing in or near a big
+  zone filled those 64 with protected blocks, nothing was left, and the bot "explored" by walking
+  off through open spaces. Inside such a zone with nothing minable nearby, it now says which zone
+  it is (name and corners) and stops, at most once every 30 s.
+- `#mine` in a big blob of the wanted block (andesite, deepslate) no longer stops after a few
+  blocks. When it already stood where its goal wanted it, with nothing broken, it waited for a
+  path that could not come; it now breaks the nearest target in reach. (A rule added earlier in
+  1.13.1 that stopped it breaking a wanted block straight overhead caused this and is removed.)
+- Fixed undefined behaviour when the bot added its built-in recipes on start (a loop over a
+  temporary's contents).
+- Mob ESP (`renderMobs`, panel: Features, "Mob ESP"): enemies within 48 blocks are outlined
+  through walls at their real size. Hostile mobs red, creepers green, wardens purple, mobs that
+  attack when provoked (endermen, piglins) orange; `renderMobsPlayers` adds other players in
+  blue. `renderMobsRadius` and `renderMobsIgnoreDepth` adjust it.
+- Item ESP (`renderItems`, panel: Features, "Item ESP"): dropped items within 32 blocks
+  (`renderItemsRadius`) are outlined in yellow through walls.
+- Gather's chests are the source chests for its crafting. Ingredients already stored there
+  (andesite for andesite slabs) are taken out and used instead of being made again from scratch
+  ("No automatic gathering policy for minecraft:quartz"). If crafting uses a material the build
+  also needs, gather collects it again before it finishes. Production in general can take
+  ingredients from a list of containers (`LogisticsProcess` restocks from several sources).
+- Mob types are read again on 1.26.71. The game's entity-name component changed size, and the bot
+  located each entity's copy by our idea of that size, so all but a few mobs read as blank (and
+  those few could be read from a neighbour): autoDefend never saw a hostile, and animal farming
+  could not find animals. Components are now located through the game's own storage, whatever
+  their size, and the name is found by its shape ("namespace:name") if its fields move again. `#entities`
+  also shows each entity's player/dead flags and health.
+- Stone slabs can be crafted. Bedrock builds the crafting-table recipe for most stone slabs in code,
+  so the recipe import had only the stonecutter versions and gather could not make e.g. andesite
+  slabs. The importer now adds the 3-in-a-row recipe (6 slabs) from the slab's own block when the
+  packs have none.
+- Chest memory. The bot remembers the contents of every registered container, recorded whenever
+  one is open, by the bot or by you, and saved per world, so a reload keeps it. A gather counts
+  from it live, so it never collects what the chests already hold, including what you put in
+  by hand. Chests not yet seen are opened before gathering starts (instead of a tip to run
+  `#storage scan`), and a double chest registered as two locations is counted once. A material
+  list made without chests (`#gather list`) counts every registered chest the bot has seen, and a
+  scan shows up in it straight away.
+- Protected `modify` zones only protect what is already there. Inside one the bot now opens
+  containers, builds schematics (breaking wrong blocks inside the placement while building),
+  places its own blocks (pillars, bridges, scaffolding) and breaks them again, and fights mobs.
+  Gathering and mining still leave everything else alone. `both` zones stay fully locked.
+- `#protect radius <name> <radius> [x y z] [modify|entry|both] [column]`: a protected zone
+  around a block, so gathering and mining (and building) leave it alone. Without coordinates it
+  uses where you stand; `column` covers the full world height. `#protect list` now names each
+  zone's rules in words.
+- Gather counts what you carry. At the start it says what your inventory already covers
+  ("Counted from your inventory: 50 items of 2 materials (30 glass, 20 dirt)"), and before the
+  first trip it stores those materials in the chests, so they stay counted and mining cannot
+  place them as scaffolding (setting `gatherStoreInventoryFirst`, on; throwaway kept by
+  `gatherKeepThrowaway` stays with you).
+- Built-in defence and healing during tasks. `autoDefend` (on): a hostile mob within 8 blocks
+  is fought with the best sword or axe in the hotbar before the task goes on; below 6 health,
+  or from a warden, the bot runs instead. `autoHeal` (on): below 12 health the bot eats and
+  waits until health is back to 20, then goes on. They act only while a task runs (any task:
+  gather, crafting, smelting and storage trips included; not `#pause`)
+  (`autoDefendIdle` for always). Settings `autoDefendRange`, `autoDefendFleeBelow`,
+  `autoHealBelow`, `autoHealTo`; Features page toggles "Auto defend" and "Auto heal".
+- The builder says why it is standing still. After 5 s without breaking or placing it writes
+  its state to log.txt every 5 s (what it is waiting for, how many wrong blocks it holds, the
+  path state and the nearest wrong block); after 15 s it says so once in chat.
+- `#schematic clearwrong [extra]` (panel: "Clear red blocks"): the bot breaks every wrong block in
+  the placement, the ones the preview shows red, and places nothing. `extra` also breaks blocks
+  where the schematic wants air (orange). Correct and missing spots are left alone.
+- Schematic preview colours and layers. Blocks already placed correctly are now outlined in green
+  (setting `schematicPreviewCorrect`); before, only problems were drawn (cyan to place, red wrong,
+  orange to clear), so a correct block looked the same as an empty spot. The preview now covers
+  the build's full height around you instead of 16 blocks up and down, and keeps the nearest
+  blocks when there are too many, rather than filling up from the bottom layer and never reaching
+  the top. It shows up to 2048 blocks (setting `schematicPreviewLimit`, 64-8192; it was 512). The
+  Build page has "Show all layers", which clears a `#schematic layer` limit and turns the preview on.
+- Schematics face the way you look (setting `schematicFaceLook`, on by default). When you load a
+  schematic, `#build` one, or `#schematic move here`, it turns so its longest side points the way
+  you face, and runs forward and to your left from its bottom-right corner. Placed at your feet
+  (the default, and the panel's `~` boxes), that corner is the block just in front of you, instead
+  of the schematic's corner sitting under you. Typed coordinates are the bottom-right corner.
+  Restored placements keep their saved rotation.
+- Schematic turning: the panel's Build page has "Turn left" and "Turn right" buttons, which turn
+  the placement a quarter turn from where it faces now (`#schematic rotate right|left`). The angle
+  buttons set an angle, so pressing the one it already had did nothing; the page now shows the
+  current angle and chat says when it already faces that way. Turns spin the build around its
+  centre. Before, it turned around its corner, which swung a long build off to one side.
+- `#gather items`: gather your own item list without a schematic. `#gather items add oak_log 128
+  cobblestone 256 diamond 10` (a missing count is 64), `remove`, `set`, `clear`, then
+  `#gather items start <chest>`. It uses the same mining, chest deposits, exclusions and crafting
+  (`#gather craft`) as schematic gathering. The list is saved (setting `gatherItems`) and is on
+  the Gather page ("Save list", "Gather my list"). The Gather page's status line was hidden
+  under its buttons; the page is rearranged so it shows.
+- Several chests per gather, also from the panel: the Gather page's chest box takes a
+  comma-separated list (`BonemealChest, BonemealChest2`), used in that order (the next when one is
+  full) and counted together; "Scan chest" scans them all (`#storage scan A B C` now takes several
+  names). The start message names every chest and the scan tip lists the ones not scanned yet.
+- `#world name <name>` (setting `remoteWorldName`): a Realm or server has no local save, so its
+  Baritone data (storage locations, waypoints, placements, portals...) only lasted one visit. With
+  a name it is kept under that name and loads automatically on the next visit; setting it mid-visit
+  carries over what was registered so far. `#world name off` goes back to per-visit data.
+- Grid crafting: the bot lays the ingredients out in the crafting table's 3x3 grid itself, as
+  when crafting by hand, and takes the result, instead of picking the recipe from the game's
+  recipe book (which only lists unlocked recipes, so levers, redstone torches and ladders failed
+  with "Recipe is not available"). The layouts come from the game's own recipe files:
+  `tools/import_recipes.py` now also writes `recipe_grids.txt` (every shaped and shapeless
+  crafting-table recipe it imports, about 800) next to `recipes.txt`. Grid slots use the network slots 32..40
+  of the table (28..31 for the inventory 2x2); the UI index was refused as "CannotPlaceItem". After each
+  grid move the bot waits for the game to show it, retries a move refused against a slot that has
+  not caught up, and only reports an ingredient missing if it stays missing for a second. Items it has no layout for,
+  or a layout the game does not accept, fall back to the recipe book.
+- Crafting at a crafting table works again on 26.70/26.71: since 26.70 every table craft failed
+  with "Recipe-book crafting is not available on this game version yet" because the recipe-book
+  select handler had not been found. It is `CraftingScreenController::_handleRecipeSelect` at
+  0x66E3360 (same prologue as on 26.65; the recipe-book thunk's only flagged call), and the
+  selection flag moved from screen +0x13B7 to +0x13C7.
+- Opening a furnace or crafting table no longer fails when a neighbouring block (a table beside the
+  furnace) hides its centre: the bot aims at its faces too and, if it still cannot open it,
+  steps right next to it. A recipe the recipe book does not show now says so plainly, and the log
+  lists the recipe book's collections for diagnosis.
+- Smelting accepts a furnace that already has the fuel it would add (coal left from earlier
+  runs): it is used, topped up if short, and left in the furnace afterwards. Anything else in a
+  furnace still stops the smelt, and the message now names the slot and item.
+- Crafting fixes found in the first `#gather items` runs:
+  - the crafting table's 8 seconds to open counted the walk to it, so a far table always failed
+    with "Could not open the registered crafting table"; it now counts from arriving;
+  - recipes that unpack raw materials from their storage blocks (iron ingots from iron blocks,
+    redstone from redstone blocks) are dropped when the recipes load. They made hoppers, redstone
+    torches and repeaters fail with "No acyclic ingredient alternative"; ingots are smelted and
+    redstone is mined instead;
+  - the recipe importer merges recipes that differ in one ingredient (the composter from any
+    wooden slab) with common woods first, so the composter no longer asks for crimson stems, and
+    imports pistons and sticky pistons (their result carries a facing number).
+- `renderDangerousBlocks` also outlines mob spawners, trial spawners and sculk shriekers (they
+  summon the Warden), in green.
+
 ## 1.13.0
 
 Windows x64 release for **Minecraft Bedrock 26.70**, package `1.26.7101.0`.
@@ -35,8 +186,8 @@ Windows x64 release for **Minecraft Bedrock 26.70**, package `1.26.7101.0`.
   accepted: about 300 recipes import instead of 170. A loaded `recipes.txt` no longer drops the
   built-in basics.
 - New `#highlight <block...>` (setting `highlightBlocks`): outlines the chosen block types
-  through walls within `highlightBlocksRadius` (48) blocks without going to them, ores in the
-  colour of their drop. Also on the Features page.
+  through walls within `highlightBlocksRadius` (48) blocks without going to them, always in
+  green. Also on the Features page.
 - New `lookingAtHud` (on by default): the name of the block under the crosshair ("Block: Iron
   Ore") is shown in the game's HUD font and style directly above the game's coordinates, while
   in game (hidden in menus, the inventory and chat). Drawn by a click-through overlay that

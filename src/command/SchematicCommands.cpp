@@ -173,20 +173,55 @@ void registerSchematicCommands(CommandManager& manager, Bot& bot) {
             chat::info("Repair compares each position again and modifies only differences permitted by your build settings");
             return;
         }
+        if (action == "clearwrong" || action == "clearred") {
+            // ours: break every block the preview shows red, leaving the rest for a normal build
+            if (args.size() > 2 || (args.size() == 2 && lower(args[1]) != "extra"))
+                throw CommandError("Usage: #schematic clearwrong [extra]");
+            if (bot.schematicLoading()) throw CommandError("A schematic is still loading; wait for Loaded first");
+            if (!work.loaded()) throw CommandError("No schematic loaded. Use #schematic load <file>");
+            feet(bot);
+            if (bot.baritone().pauser().paused()) throw CommandError("The bot is paused. Use #resume first");
+            const bool extra = args.size() == 2;
+            bot.cancelAll();
+            bot.baritone().builder().build(work.name() + " (clearing wrong blocks)",
+                std::make_shared<baritone::ClearWrongSchematic>(work.schematic(), extra), work.origin(), false, false);
+            chat::info(extra ? "Breaking every wrong (red) block and every block where the schematic wants air (orange). Nothing is placed"
+                             : "Breaking every wrong (red) block in the placement. Nothing is placed; #schematic build fills the gaps afterwards");
+            return;
+        }
         if (action == "clear" || action == "unload") {
             if (args.size() != 1) throw CommandError("Usage: #schematic clear");
             bot.cancelSchematicLoad(); stopBuild(); work.clear(); chat::info("Schematic unloaded"); return;
         }
         if (action == "move") {
             if (!work.loaded()) throw CommandError("No schematic loaded");
-            const auto at = args.size() == 2 && lower(args[1]) == "here" ? feet(bot) : coordinates(args, 1, work.origin());
-            work.move(at); stopBuild(); info(bot); return;
+            const bool here = args.size() == 2 && lower(args[1]) == "here";
+            const auto at = here ? feet(bot) : coordinates(args, 1, work.origin());
+            if (here && baritone::Settings::get().schematicFaceLook) {
+                // ours: schematicFaceLook, longest side the way you face, in front of you
+                const auto facing = baritone::faceLook(work.unrotatedSize(), bot.player().rotation().yaw, at, true);
+                work.rotate(facing.turns);
+                work.move(facing.origin);
+            } else work.move(at);
+            stopBuild(); info(bot); return;
         }
-        if (action == "rotate") {
-            if (args.size() != 2) throw CommandError("Usage: #schematic rotate <0|90|180|270>");
-            const int angle = parseInt(args[1], "degrees");
-            if (angle % 90 != 0) throw CommandError("Rotation must be a multiple of 90 degrees");
-            work.rotate(angle / 90); stopBuild(); info(bot); return;
+        if (action == "rotate" || action == "turn") {
+            if (args.size() != 2) throw CommandError("Usage: #schematic rotate <0|90|180|270|right|left>");
+            if (!work.loaded()) throw CommandError("No schematic loaded");
+            const auto how = lower(args[1]);
+            int turns;
+            if (how == "right" || how == "cw" || how == "clockwise") turns = work.rotation() + 1;          // turn from where it is now
+            else if (how == "left" || how == "ccw" || how == "counterclockwise") turns = work.rotation() + 3;
+            else {
+                const int angle = parseInt(args[1], "degrees");
+                if (angle % 90 != 0) throw CommandError("Rotation must be a multiple of 90 degrees, or right / left");
+                turns = angle / 90;
+            }
+            const int before = work.rotation();
+            work.rotate(turns, true); stopBuild();
+            if (work.rotation() == before) chat::info(std::format("The schematic already faces {}°", before * 90));
+            else chat::info(std::format("Schematic turned to {}° (around its centre)", work.rotation() * 90));
+            info(bot); return;
         }
         if (action == "mirror") {
             if (args.size() != 2) throw CommandError("Usage: #schematic mirror <none|x|z>");
@@ -226,7 +261,7 @@ void registerSchematicCommands(CommandManager& manager, Bot& bot) {
         throw CommandError("Actions: list, load, info, move, rotate, mirror, layer, preview, materials, verify, issues, build, clear");
     };
     manager.add({{"schematic", "schem", "blueprint"},
-        "schematic <list|load <file> [x y z]|info|move <x y z|here>|rotate <degrees>|mirror <none|x|z>|layer <all|y|yMin yMax>|preview <on|off>|materials [page]|verify|issues [missing|wrong|extra|unknown] [page]|build|clear>",
+        "schematic <list|load <file> [x y z]|info|move <x y z|here>|rotate <degrees|right|left>|clearwrong [extra]|mirror <none|x|z>|layer <all|y|yMin yMax>|preview <on|off>|materials [page]|verify|issues [missing|wrong|extra|unknown] [page]|build|clear>",
         "Load and preview a schematic, adjust its placement, then build it", run});
     auto bridge = [run, &bot](const Args& args) {
         if (args.empty() || (args.size() == 1 && args.front() == "1")) { startBuild(bot); return; }

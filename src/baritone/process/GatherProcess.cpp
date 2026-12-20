@@ -1,6 +1,7 @@
 #include "baritone/process/GatherProcess.h"
 
 #include <algorithm>
+#include <cctype>
 #include <format>
 #include <stdexcept>
 
@@ -41,6 +42,58 @@ std::vector<std::string> GatherProcess::sourceBlocks(const std::string& item) {
     return {};
 }
 
+std::vector<std::pair<std::string, uint64_t>> GatherProcess::parseItems(const std::vector<std::string>& words) {
+    std::vector<std::string> tokens;
+    for (const auto& word : words) {
+        std::string current;
+        for (const char c : word + ",") {
+            if (c == ',' || c == ' ' || c == '\t' || c == '=') {
+                if (!current.empty()) tokens.push_back(std::move(current));
+                current.clear();
+                if (c == '=') tokens.emplace_back("=");
+            } else {
+                current += c;
+            }
+        }
+    }
+    auto number = [](const std::string& text) { return !text.empty() && std::ranges::all_of(text, [](unsigned char c) { return std::isdigit(c); }); };
+    std::vector<std::pair<std::string, uint64_t>> items;
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
+        if (tokens[i] == "=" || number(tokens[i])) throw std::invalid_argument("Expected an item name before '" + tokens[i] + "'");
+        const std::string item = BlockFilter::normalize(tokens[i]);
+        uint64_t count = 64;
+        std::size_t next = i + 1;
+        if (next < tokens.size() && tokens[next] == "=") ++next;
+        if (next < tokens.size() && number(tokens[next])) {
+            if (tokens[next].size() > 7 || std::stoull(tokens[next]) == 0 || std::stoull(tokens[next]) > 1000000)
+                throw std::invalid_argument("Counts must be 1 to 1000000");
+            count = std::stoull(tokens[next]);
+            i = next;
+        } else if (next != i + 1) {
+            throw std::invalid_argument("Expected a count after '" + tokens[i] + "='");
+        }
+        std::erase_if(items, [&](const auto& entry) { return entry.first == item; });
+        items.emplace_back(item, count);
+    }
+    return items;
+}
+
+std::map<std::string, uint64_t> GatherProcess::itemList(const StringList& entries) {
+    std::map<std::string, uint64_t> items;
+    for (const auto& entry : entries) {
+        try {
+            for (auto& [item, count] : parseItems({entry})) items[item] = count;
+        } catch (const std::invalid_argument&) {}  // a hand-edited entry that does not parse is ignored
+    }
+    return items;
+}
+
+StringList GatherProcess::itemEntries(const std::map<std::string, uint64_t>& items) {
+    StringList entries;
+    for (const auto& [item, count] : items) entries.push_back(std::format("{}={}", item, count));
+    return entries;
+}
+
 const char* GatherProcess::stateName(State state) {
     switch (state) {
         case State::Pending: return "Waiting";
@@ -59,27 +112,32 @@ void GatherProcess::plan(const std::map<std::string, uint64_t>& requirements, st
     auto& player = baritone_.player();
     onLostControl();
     materials_.clear();
-    chests_ = std::move(chests);
+    chests_.clear();
+    for (auto& chest : chests)  // each chest once, in the order given
+        if (std::ranges::find(chests_, chest) == chests_.end()) chests_.push_back(std::move(chest));
     chest_ = 0;
     const auto& observations = baritone_.storage().observations();
-    bool chestKnown = false;
+    planUnscanned_.clear();
+    for (const auto& chest : chests_)
+        if (!observations.contains(chest)) planUnscanned_.push_back(chest);
     for (const auto& [item, required] : requirements) {
         if (!required) continue;
         Material m{BlockFilter::normalize(item), required};
         m.blocks = sourceBlocks(m.item);
-        for (const auto& chest : chests_) {
-            const auto seen = observations.find(chest);
-            if (seen == observations.end()) continue;
-            chestKnown = true;
-            const auto count = seen->second.items.find(m.item);
-            if (count != seen->second.items.end()) m.inChest += static_cast<uint64_t>(count->second);
-        }
+        m.inChest = static_cast<uint64_t>(baritone_.storage().stored(countedChests(), m.item));
+        m.inInventoryAtStart = static_cast<uint64_t>(std::max(0, player.countItem(m.item)));
         if (listed(Settings::get().gatherExclude, m.item)) m.state = State::Excluded;
         else if (m.inChest + static_cast<uint64_t>(player.countItem(m.item)) >= m.required) m.state = State::Done;
         else if (m.blocks.empty()) m.state = State::Unsupported;
         materials_.push_back(std::move(m));
     }
-    planChestKnown_ = chestKnown;
+}
+
+std::string GatherProcess::chestList() const {
+    std::string text;
+    for (std::size_t i = 0; i < chests_.size(); ++i)
+        text += std::format("{}'{}'", i == 0 ? "" : i + 1 == chests_.size() ? " and " : ", ", chests_[i]);
+    return text;
 }
 
 void GatherProcess::start(const std::map<std::string, uint64_t>& requirements, std::vector<std::string> chests,
@@ -89,7 +147,7 @@ void GatherProcess::start(const std::map<std::string, uint64_t>& requirements, s
     for (const auto& chest : chests)
         if (!baritone_.storage().locations().contains(chest))
             throw std::invalid_argument("Unknown storage location '" + chest + "'; register it with #storage add " + chest + " x y z");
-    if (requirements.empty()) throw std::invalid_argument("The schematic needs no materials");
+    if (requirements.empty()) throw std::invalid_argument("Nothing to gather: the list is empty");
     std::optional<BlockPos> table, furnace;
     const auto station = [&](const std::string& name, const char* what) -> std::optional<BlockPos> {
         if (name.empty()) return std::nullopt;
@@ -109,16 +167,38 @@ void GatherProcess::start(const std::map<std::string, uint64_t>& requirements, s
     table_ = table;
     furnace_ = furnace;
     craftStored_ = false;
-    const bool chestKnown = planChestKnown_;
+    startStored_ = !Settings::get().gatherStoreInventoryFirst;
     const auto count = [&](State state) { return std::ranges::count(materials_, state, &Material::state); };
-    baritone_.logDirect(std::format("Gathering {} schematic materials into '{}': {} to mine, {} {}, {} excluded, {} already stored",
-        materials_.size(), chests_.front(), count(State::Pending), count(State::Unsupported),
+    baritone_.logDirect(std::format("Gathering {} materials into {}{}: {} to mine, {} {}, {} excluded, {} already stored",
+        materials_.size(), chestList(), chests_.size() > 1 ? " (filled in that order)" : "", count(State::Pending), count(State::Unsupported),
         table_ ? std::format("to craft at '{}'{}", Settings::get().gatherCraftTable,
                              furnace_ ? std::format(" (smelting at '{}')", Settings::get().gatherCraftFurnace) : std::string())
                : std::string("need crafting (set a table: #gather craft <table> [furnace])"),
         count(State::Excluded), count(State::Done)));
-    if (!chestKnown)
-        baritone_.logDirect("Tip: run #storage scan " + chests_.front() + " first so materials already in the chest are counted");
+    {
+        // ours: say what the inventory already covers; it all counts toward the targets
+        uint64_t items = 0; std::size_t kinds = 0; std::string sample;
+        auto sorted = materials_;
+        std::ranges::sort(sorted, std::greater{}, &Material::inInventoryAtStart);
+        for (const auto& m : sorted) {
+            if (!m.inInventoryAtStart || m.state == State::Excluded) continue;
+            const auto counted = std::min(m.inInventoryAtStart, m.required);
+            items += counted; ++kinds;
+            if (kinds <= 6) sample += std::format("{}{} {}", sample.empty() ? "" : ", ", counted, bare(m.item));
+        }
+        if (kinds) baritone_.logDirect(std::format("Counted from your inventory: {} items of {} materials ({}{}){}", items, kinds, sample,
+            kinds > 6 ? std::format(", and {} more", kinds - 6) : std::string{},
+            Settings::get().gatherStoreInventoryFirst ? "; storing them first" : ""));
+        else baritone_.logDirect("Nothing on the list is in your inventory yet");
+    }
+    // ours: chests it has never seen are opened first, so what they hold is counted
+    scanQueue_.assign(planUnscanned_.begin(), planUnscanned_.end());
+    if (!scanQueue_.empty()) {
+        std::string names;
+        for (std::size_t i = 0; i < scanQueue_.size(); ++i)
+            names += std::format("{}'{}'", i == 0 ? "" : i + 1 == scanQueue_.size() ? " and " : ", ", scanQueue_[i]);
+        baritone_.logDirect(std::format("Checking {} first: not seen yet, so their contents are not counted", names));
+    }
     active_ = true;
     finishing_ = otherQueued_ = transferRunning_ = false;
     phase_ = Phase::Gather;
@@ -143,8 +223,20 @@ GatherProcess::Material* GatherProcess::find(const std::string& item) {
     return it == materials_.end() ? nullptr : &*it;
 }
 
+// ours: the chests a count reads. A running gather counts its own chests; a material list made
+// without chests (#gather list) counts every registered container the bot has seen.
+std::vector<std::string> GatherProcess::countedChests() const {
+    if (!chests_.empty()) return chests_;
+    std::vector<std::string> all;
+    for (const auto& [name, seen] : baritone_.storage().observations()) all.push_back(name);
+    return all;
+}
+
 uint64_t GatherProcess::collected(const Material& material) const {
-    return material.inChest + static_cast<uint64_t>(std::max(0, baritone_.player().countItem(material.item)));
+    // ours: the chests' remembered contents, read live (deposits, scans and your own changes to
+    // the chests all update them), plus what is in the inventory
+    return static_cast<uint64_t>(baritone_.storage().stored(countedChests(), material.item)) +
+           static_cast<uint64_t>(std::max(0, baritone_.player().countItem(material.item)));
 }
 
 bool GatherProcess::isActive() { return active_ && !baritone_.pauser().paused(); }
@@ -152,8 +244,9 @@ bool GatherProcess::isActive() { return active_ && !baritone_.pauser().paused();
 void GatherProcess::onLostControl() {
     if (!active_) return;
     if (gathering_) baritone_.mine().onLostControl();
-    if (transferRunning_) baritone_.storage().onLostControl();
+    if (transferRunning_ || scanning_) baritone_.storage().onLostControl();
     if (crafting_) baritone_.produce().onLostControl();
+    scanning_ = false; scanQueue_.clear();
     for (auto& m : materials_) {
         if (m.state == State::Gathering) m.state = State::Pending;
         if (m.state == State::Crafting) m.state = State::Unsupported;
@@ -357,7 +450,18 @@ std::optional<PathingCommand> GatherProcess::startNextMaterial() {
 // materials are stored first, so production cannot use them up as ingredients; each finished
 // batch is stored the same way before the next one starts.
 std::optional<PathingCommand> GatherProcess::startNextCraft() {
-    if (!table_ || !recipes_) return finish();
+    // ours: crafting may have used stored materials (andesite for andesite slabs): collect again
+    // what a finished material is now short of, before finishing
+    const auto shortfalls = [&] {
+        bool any = false;
+        for (auto& m : materials_)
+            if (m.state == State::Done && !m.blocks.empty() && collected(m) < m.required) {
+                m.state = State::Pending; any = true;
+                baritone_.logDirect(std::format("Gather: crafting used {}; collecting it again ({} of {})", bare(m.item), collected(m), m.required));
+            }
+        return any;
+    };
+    if (!table_ || !recipes_) return shortfalls() ? startNextMaterial() : finish();
     std::optional<std::size_t> next;
     for (std::size_t i = 0; i < materials_.size() && !next; ++i) {
         auto& m = materials_[i];
@@ -365,7 +469,7 @@ std::optional<PathingCommand> GatherProcess::startNextCraft() {
         if (collected(m) >= m.required) { m.state = State::Done; continue; }
         next = i;
     }
-    if (!next) return finish();
+    if (!next) return shortfalls() ? startNextMaterial() : finish();
     if (!craftStored_ && !materialDeposits().empty()) {
         craftStored_ = true;
         return beginDeposit(false, std::format("Storing the mined materials in '{}' before crafting", chests_[chest_]));
@@ -376,6 +480,7 @@ std::optional<PathingCommand> GatherProcess::startNextCraft() {
     const int batch = static_cast<int>(std::min<uint64_t>(remaining, std::clamp(Settings::get().gatherCraftBatch, 1, 576)));
     try {
         baritone_.produce().start(*recipes_, *table_, m.item, batch, {}, {}, furnace_, 0);
+        baritone_.produce().setSupplyChests(chests_);  // ours: ingredients already stored are fetched, not remade
     } catch (const std::exception& error) {
         m.state = State::CraftFailed;
         baritone_.logDirect(std::format("Gather: cannot craft {}: {}", bare(m.item), error.what()), true);
@@ -425,7 +530,8 @@ std::optional<PathingCommand> GatherProcess::finish() {
         if (!list.empty()) list += ", ";
         list += std::format("{} {}", m.required - std::min(m.required, collected(m)), bare(m.item));
     }
-    baritone_.logDirect(std::format("Gather finished: {} of {} materials complete in '{}'", done, materials_.size(), chests_[chest_]));
+    baritone_.logDirect(std::format("Gather finished: {} of {} materials complete in {}", done, materials_.size(),
+                                    chest_ == 0 ? std::format("'{}'", chests_.front()) : chestList()));
     if (!craft.empty()) baritone_.logDirect((table_ ? "Could not craft or smelt: " : "Still to craft or smelt: ") + craft, table_.has_value());
     if (!missing.empty()) baritone_.logDirect("Not found nearby: " + missing, true);
     active_ = false;
@@ -437,6 +543,30 @@ std::optional<PathingCommand> GatherProcess::onTick(bool failed, bool safe) {
     if (!active_) return std::nullopt;
     ++ticks_;
     auto& player = baritone_.player();
+    // ours: look inside unseen chests before collecting anything
+    if (scanning_ || !scanQueue_.empty()) {
+        if (scanning_) {
+            if (baritone_.storage().isActive()) return PathingCommand{nullptr, PathingCommandType::Defer};
+            scanning_ = false;
+            if (!baritone_.storage().succeeded())
+                baritone_.logDirect(std::format("Could not check '{}': {}; counting it as empty", scanName_, baritone_.storage().failure()), true);
+        }
+        if (!scanQueue_.empty()) {
+            if (!safe) return PathingCommand{nullptr, PathingCommandType::Defer};
+            scanName_ = scanQueue_.front();
+            scanQueue_.erase(scanQueue_.begin());
+            try { baritone_.storage().scan(scanName_, false); scanning_ = true; }
+            catch (const std::exception& error) { baritone_.logDirect(std::format("Could not check '{}': {}", scanName_, error.what()), true); }
+            return PathingCommand{nullptr, PathingCommandType::Defer};
+        }
+        std::size_t covered = 0;
+        for (auto& m : materials_) {
+            m.inChest = static_cast<uint64_t>(baritone_.storage().stored(countedChests(), m.item));
+            if (m.state != State::Excluded && m.state != State::Done && collected(m) >= m.required) { m.state = State::Done; ++covered; }
+        }
+        baritone_.logDirect(covered ? std::format("Chests checked: {} more materials are already covered", covered) : "Chests checked");
+        returnTo_ = baritone_.playerFeet();
+    }
     const int threshold = Settings::get().gatherDepositAtFreeSlots;
 
     if (phase_ == Phase::Deposit) {
@@ -444,7 +574,8 @@ std::optional<PathingCommand> GatherProcess::onTick(bool failed, bool safe) {
             if (baritone_.storage().isActive()) return PathingCommand{nullptr, PathingCommandType::Defer};
             transferRunning_ = false;
             const int moved = std::max(0, transferBefore_ - player.countItem(current_.item));
-            if (Material* m = find(current_.item)) m->inChest += static_cast<uint64_t>(moved);
+            (void)moved;  // the chest memory saw the deposit (StorageProcess records every transfer)
+            if (Material* m = find(current_.item)) m->inChest = static_cast<uint64_t>(baritone_.storage().stored(countedChests(), m->item));
             if (!baritone_.storage().succeeded()) {
                 const int left = current_.count - moved;
                 if (chest_ + 1 < chests_.size()) {
@@ -469,6 +600,16 @@ std::optional<PathingCommand> GatherProcess::onTick(bool failed, bool safe) {
             return PathingCommand{std::make_shared<GoalNear>(returnTo_, 2), PathingCommandType::RevalidateGoalAndPath};
         phase_ = Phase::Gather;
         lastProgressTick_ = ticks_;  // walking to the chest is not "no progress"
+    }
+
+    // ours: store what the inventory already holds before the first trip, so it is counted in the
+    // chest and mining cannot place it as scaffolding
+    if (!startStored_ && !gathering_) {
+        startStored_ = true;
+        if (const auto deposits = materialDeposits(); !deposits.empty()) {
+            if (!safe) { startStored_ = false; return PathingCommand{nullptr, PathingCommandType::Defer}; }
+            return beginDeposit(false, std::format("Storing the materials already in your inventory in '{}' first", chests_[chest_]));
+        }
     }
 
     if (freeSlots() <= threshold) {

@@ -12,6 +12,7 @@
 #include "baritone/elytra/ElytraPhysics.h"
 #include "baritone/schematic/SchematicWorkspace.h"
 #include "baritone/utils/DangerousBlocks.h"
+#include "baritone/utils/MobEsp.h"
 #include "baritone/utils/BlockHighlight.h"
 
 namespace sdk {
@@ -42,11 +43,13 @@ public:
         std::vector<baritone::BlockPos> targeted;             // ours: renderTargetedBlocks, closest first
         std::vector<baritone::DangerBlock> dangers;           // ours: renderDangerousBlocks, closest first
         std::vector<baritone::HighlightedBlock> highlighted;  // ours: highlightBlocks, closest first
+        std::vector<baritone::MobBox> mobs;                   // ours: renderMobs (mob ESP), closest first
         std::optional<baritone::Vec3d> player;                // GoalYLevel box center
         baritone::GoalPtr goal;
         std::optional<baritone::BlockPos> breaking;
         std::optional<baritone::BlockPos> selPos1;                                  // #sel pos1 waiting for pos2
         std::vector<std::pair<baritone::BlockPos, baritone::BlockPos>> selections;  // pos1, pos2
+        std::vector<std::pair<baritone::BlockPos, baritone::BlockPos>> protectedZones;  // ours: min, max corners
         std::optional<std::pair<baritone::BlockPos, baritone::BlockPos>> build;  // schematic being built
         std::vector<baritone::BlockPos> elytraPath;
         std::optional<baritone::Vec3d> elytraAim;         // point the elytra steers to

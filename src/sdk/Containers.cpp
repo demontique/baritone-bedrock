@@ -94,6 +94,10 @@ ContainerSlotRef containerSlotRef(LocalPlayer& player, const std::string& collec
     else if (result.name[0]==26 || result.name[0]==1) result.slot+=2;
     else if (result.name[0]==50) result.slot+=16;
     else if (result.name[0]==51) result.slot+=17;
+    // Crafting grid input (13) shares the player's crafting slot space: the inventory's 2x2 grid
+    // is 28..31 and a crafting table's 3x3 grid 32..40. UI index 0 was refused with
+    // ItemStackNetResult 55 (CannotPlaceItem).
+    else if (result.name[0]==13) result.slot+=size==9 ? 32 : 28;
     return result;
 }
 const ItemStack* containerItem(LocalPlayer& player, const ContainerSlotRef& ref) {

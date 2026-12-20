@@ -1,4 +1,5 @@
 #include "core/Bot.h"
+#include "baritone/world/Protection.h"
 #include "baritone/utils/DebugLog.h"
 
 #include <Windows.h>
@@ -9,8 +10,13 @@
 #include <cmath>
 #include <filesystem>
 #include <format>
+#include <ctime>
+#include <fstream>
+#include <map>
 
 #include "baritone/Settings.h"
+#include "baritone/inventory/StorageTransfers.h"
+#include "baritone/process/StorageProcess.h"
 #include "baritone/utils/RayTrace.h"
 #include "baritone/world/BlockStateInterface.h"
 #include "baritone/utils/DangerousBlocks.h"
@@ -53,11 +59,27 @@ bool Bot::start() {
         try {
             recipeBook_.load(recipeFile);
             // an imported catalogue may lack the basics production relies on (newer woods...)
-            for (const auto& [id, recipe] : baritone::RecipeBook::vanillaBasics().recipes())
+            const auto basics = baritone::RecipeBook::vanillaBasics();  // named: a temporary's member is not kept alive by the loop
+            for (const auto& [id, recipe] : basics.recipes())
                 if (!recipeBook_.recipes().contains(id)) recipeBook_.set(recipe);
+            // Raw materials come from mining or a furnace. The game also has recipes that unpack them
+            // from their storage blocks (iron_ingot <- iron_block <- iron_ingot, redstone <- redstone_block),
+            // which only make production go in circles.
+            std::vector<std::string> raw;
+            for (const auto& [id, recipe] : recipeBook_.recipes())
+                if (!baritone::SupplyProductionProcess::harvestBlocks(id).empty() || !baritone::SupplyProductionProcess::smeltInput(id).empty())
+                    raw.push_back(id);
+            for (const auto& id : raw) recipeBook_.remove(id);
             logger::info("{} recipe descriptions loaded from recipes.txt", recipeBook_.recipes().size());
         }
         catch (const std::exception& error) { chat::error(std::string("Recipe descriptions were not loaded: ") + error.what()); }
+    }
+    // recipe layouts: crafting lays the ingredients out in the grid instead of using the recipe book
+    if (const auto gridFile = paths::dataDir() / "recipe_grids.txt"; std::filesystem::exists(gridFile)) {
+        try {
+            baritone_->craftingGrids().load(gridFile);
+            logger::info("{} crafting grid layouts loaded from recipe_grids.txt", baritone_->craftingGrids().size());
+        } catch (const std::exception& error) { chat::error(std::string("Crafting grid layouts were not loaded: ") + error.what()); }
     }
     const auto loadoutFile = paths::dataDir() / "loadouts.txt";
     if (std::filesystem::exists(loadoutFile)) {
@@ -239,6 +261,11 @@ void Bot::loadSchematicAsync(std::string file, baritone::BlockPos origin, bool p
     loadingSchematicFile_ = file;
     loadingPlacement_.reset();
     loadingSchematicOrigin_ = origin;
+    loadingFaceYaw_ = player_.rotation().yaw;
+    {
+        const auto p = player_.position();
+        loadingAtFeet_ = origin == baritone::BlockPos{static_cast<int>(std::floor(p.x)), static_cast<int>(std::floor(p.y + 0.1251)), static_cast<int>(std::floor(p.z))};
+    }
     loadingSchematicPreview_ = preview;
     loadingSchematicGeneration_ = worldGeneration_;
     lastLoadFailure_.clear();
@@ -288,6 +315,69 @@ void Bot::startSchematicGather(std::vector<std::string> chests, bool full, bool 
     chat::info(full ? "Reading the complete material list of the placement" : "Reading the materials still missing from the placement (loaded chunks)");
 }
 
+void Bot::startItemGather(std::vector<std::string> chests) {
+    if (!player_.valid()) throw std::invalid_argument("Enter a world first");
+    if (chests.empty()) throw std::invalid_argument("Name the chest to store the items in: #gather items start <chest>");
+    for (const auto& chest : chests)
+        if (!baritone_->storage().locations().contains(chest))
+            throw std::invalid_argument("Unknown storage location '" + chest + "'; register it with #storage add " + chest + " x y z");
+    const auto items = baritone::GatherProcess::itemList(baritone::Settings::get().gatherItems);
+    if (items.empty()) throw std::invalid_argument("Your item list is empty: #gather items add <item> [count]");
+    gatherPending_ = false;
+    baritone_->gather().start(items, std::move(chests), &recipeBook_);
+}
+
+namespace {
+// "named-" + the name in hex: any characters, case kept, a valid file name
+std::string namedWorldKey(const std::string& name) {
+    std::string key = "named-";
+    for (unsigned char c : name) key += std::format("{:02x}", static_cast<unsigned>(c));
+    return key;
+}
+}  // namespace
+
+void Bot::openWorldData() {
+    auto dir = paths::dataDir() / "waypoints";
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    waypoints_.open((dir / (worldKey_ + ".txt")).string());
+    logger::info("World '{}' ({}): waypoints in {}", worldName_, worldKey_, waypoints_.path());
+    platform::WorldTracker::get().setWorld(worldKey_);
+}
+
+void Bot::setRemoteWorldName(std::string name) {
+    while (!name.empty() && name.back() == ' ') name.pop_back();
+    while (!name.empty() && name.front() == ' ') name.erase(name.begin());
+    if (name.size() > 48) throw std::invalid_argument("World names are at most 48 characters");
+    if (std::ranges::any_of(name, [](unsigned char c) { return c < 0x20; })) throw std::invalid_argument("World names cannot contain control characters");
+    baritone::Settings::get().remoteWorldName = name;
+    saveSettings();
+    if (!player_.valid() || worldKey_.empty() || worldIsLocal()) return;  // used the next time a Realm or server is joined
+    const std::string from = worldKey_;
+    const std::string to = name.empty() ? from : namedWorldKey(name);
+    if (to == from) return;
+    // carry this visit's data over to the named world when it has none of its own yet
+    std::error_code ec;
+    for (std::filesystem::directory_iterator category(paths::dataDir(), ec), end; !ec && category != end; category.increment(ec)) {
+        // tasks and workflows are bound to the world key they were made in
+        if (!category->is_directory(ec) || category->path().filename() == "tasks" || category->path().filename() == "workflows") continue;
+        for (std::filesystem::directory_iterator file(category->path(), ec), fileEnd; !ec && file != fileEnd; file.increment(ec)) {
+            const auto filename = file->path().filename().string();
+            if (!filename.starts_with(from)) continue;
+            const auto target = category->path() / (to + filename.substr(from.size()));
+            std::error_code copyError;
+            if (!std::filesystem::exists(target, copyError)) std::filesystem::copy_file(file->path(), target, copyError);
+        }
+        ec.clear();
+    }
+    cancelAll();
+    saveWorkflow();
+    saveTasks();
+    worldKey_ = to;
+    openWorldData();
+    prepareTasks();  // storage, tasks, workflows and placements of the named world
+}
+
 std::filesystem::path Bot::worldDataPath(const std::string& category, bool perDimension) const {
     if (worldKey_.empty() || !player_.valid()) throw std::invalid_argument("Enter a world first");
     const auto dimension = platform::WorldTracker::get().dimension();
@@ -318,16 +408,32 @@ void Bot::pollSchematicLoad() {
             baritone::SchematicWorkspace next;
             next.load(loadingSchematicName_, std::move(result->schematic), loadingSchematicOrigin_, loadingSchematicFile_);
             if (loadingPlacement_) loadingPlacement_->apply(next);
+            else if (baritone::Settings::get().schematicFaceLook) {
+                const auto facing = baritone::faceLook(next.unrotatedSize(), loadingFaceYaw_, loadingSchematicOrigin_, loadingAtFeet_);
+                next.move(facing.origin);
+                next.rotate(facing.turns);
+                loadingSchematicOrigin_ = next.origin();
+            }
             schematics_ = std::move(next);
         }
-        else
-            baritone_->builder().build(loadingSchematicName_, std::move(result->schematic), loadingSchematicOrigin_, true);
+        else {
+            auto schematic = std::move(result->schematic);
+            if (baritone::Settings::get().schematicFaceLook) {
+                const auto facing = baritone::faceLook(schematic->size(), loadingFaceYaw_, loadingSchematicOrigin_, loadingAtFeet_);
+                if (facing.turns) schematic = std::make_shared<baritone::RotatedSchematic>(std::move(schematic), facing.turns);
+                loadingSchematicOrigin_ = facing.origin;
+            }
+            baritone_->builder().build(loadingSchematicName_, std::move(schematic), loadingSchematicOrigin_, true);
+        }
     } catch (const std::exception& error) {
         lastLoadFailure_ = error.what();
         chat::error(std::format("Could not place {}: {}", loadingSchematicName_, error.what()));
         return;
     }
     chat::info(std::format("Loaded {} ({}x{}x{}), origin {}", loadingSchematicName_, size.x, size.y, size.z, loadingSchematicOrigin_));
+    if (!loadingPlacement_ && baritone::Settings::get().schematicFaceLook && loadingSchematicPreview_ && schematics_.loaded())
+        chat::info(std::format("Turned {}° so its longest side points the way you face{} (#set schematicFaceLook false to keep files as saved)",
+                               schematics_.rotation() * 90, loadingAtFeet_ ? ", placed in front of you" : ""));
     for (const auto& warning : warnings) chat::error("Schematic note: " + warning);
     if (loadingSchematicPreview_) {
         chat::info("Preview: cyan = missing, red = wrong block, orange = remove, gray = unloaded. Matching blocks are hidden");
@@ -341,6 +447,7 @@ void Bot::bindWorldPlayer(sdk::LocalPlayer* player) {
     ++worldGeneration_;
     if (player) logger::info("Entered a world (LocalPlayer {})", static_cast<void*>(player));
     else logger::info("Left the world");
+    baritone::ProtectionExemptions::get().clear();  // ours: its placed blocks belong to the last world
     devpipe::setStatus(player ? "connection=Loading world\n" : "connection=Connected; enter a world\n");
     devpipe::setMap({});
     lastPlayer_ = player;
@@ -436,14 +543,17 @@ void Bot::onTick(void* level) {
             if (worldName_ == "world")
                 if (auto saved = paths::worldSaveName(candidate); !saved.empty()) worldName_ = saved;
         }
-        if (worldKey_.starts_with("session-"))
-            chat::info("This world has no verified local save ID. Its Baritone data is isolated for this visit.");
-        auto dir = paths::dataDir() / "waypoints";
-        std::error_code ec;
-        std::filesystem::create_directories(dir, ec);
-        waypoints_.open((dir / (worldKey_ + ".txt")).string());
-        logger::info("World '{}': waypoints in {}", worldName_, waypoints_.path());
-        platform::WorldTracker::get().setWorld(worldKey_);
+        if (worldKey_.starts_with("session-")) {
+            if (const auto& name = baritone::Settings::get().remoteWorldName; !name.empty()) {
+                worldKey_ = namedWorldKey(name);
+                chat::info(std::format("This world has no local save (a Realm or server): its Baritone data is kept as '{}'. "
+                                       "Another Realm or server? #world name <other name>", name));
+            } else {
+                chat::info("This world has no local save (a Realm or server), so its Baritone data lasts for this visit only. "
+                           "To keep stations, waypoints and the rest between visits: #world name <name>");
+            }
+        }
+        openWorldData();
     }
 
     if (!tickTasks_.empty()) {
@@ -597,7 +707,9 @@ void Bot::onTick(void* level) {
             status += std::format("manualAutoTool={}\nmanualAutoToolSwitchBack={}\nautoEat={}\nautoEatBelow={}\nautoWaterClutch={}\nwaterClutchMinFall={}\n",
                 s.manualAutoTool, s.manualAutoToolSwitchBack, s.autoEat, s.autoEatBelow, s.autoWaterClutch, s.waterClutchMinFall);
             status += std::format("waterClutchPickup={}\nwaterClutchPickupDelayTicks={}\n", s.waterClutchPickup, s.waterClutchPickupDelayTicks);
+            status += std::format("autoDefend={}\nautoHeal={}\n", s.autoDefend, s.autoHeal);
             status += std::format("renderDangerousBlocks={}\nlookingAtHud={}\nlooking_at={}\n", s.renderDangerousBlocks, s.lookingAtHud, lookingAt_);
+            status += std::format("renderMobs={}\nrenderItems={}\n", s.renderMobs, s.renderItems);
             std::string highlight;
             for (const auto& name : s.highlightBlocks) highlight += (highlight.empty() ? "" : ",") + name;
             status += std::format("highlightBlocks={}\nhighlighted_count={}\n", highlight, highlighted_.size());
@@ -606,6 +718,12 @@ void Bot::onTick(void* level) {
             const auto& gather = baritone_->gather();
             auto join = [](const auto& list) { std::string out; for (const auto& s : list) out += (out.empty() ? "" : ",") + s; return out; };
             status += "gather_exclude=" + join(baritone::Settings::get().gatherExclude) + "\n";
+            {
+                std::string items;
+                for (const auto& [item, count] : baritone::GatherProcess::itemList(baritone::Settings::get().gatherItems))
+                    items += std::format("{}{} {}", items.empty() ? "" : ", ", item.starts_with("minecraft:") ? item.substr(10) : item, count);
+                status += "gatherItems=" + items + "\n";
+            }
             status += "gatherCraftTable=" + baritone::Settings::get().gatherCraftTable + "\ngatherCraftFurnace=" + baritone::Settings::get().gatherCraftFurnace + "\n";
             if (gatherPending_) status += "gather_state=Reading schematic\n";
             else if (!gather.materials().empty()) {
@@ -614,7 +732,8 @@ void Bot::onTick(void* level) {
                 status += std::format("gather_state={}\ngather_chest={}\ngather_materials={}\n", gather.phaseName(), join(gather.chests()), materials);
             }
         }
-        if (schematics_.loaded()) status += std::format("schematic={}\norigin={}\n", schematics_.name(), schematics_.origin());
+        if (schematics_.loaded()) status += std::format("schematic={}\norigin={}\nschematic_rotation={}\nschematic_mirror={}\n", schematics_.name(), schematics_.origin(),
+                                                       schematics_.rotation() * 90, schematics_.mirrorMode());
         if(assistEnabled_)status+="build_assistance="+(assistHint_?std::format("{} at {}: {}",assistHint_->item,assistHint_->position,assistHint_->guidance):std::string("No supported missing block nearby"))+"\n";
         if (!workflowFile_.empty()) { auto path = workflowFile_.u8string(); status += "workflow_file=" + std::string(path.begin(), path.end()) + "\n"; }
         status += std::format("status_tick={}\nproduction={}\nloadout={}\nloadout_policy={}\n", ticks_,
@@ -668,6 +787,15 @@ void Bot::onTick(void* level) {
         }
     }
     frame.dangers = dangers_;
+    // ours: mob ESP from this tick's entity list (cached per tick by the player context)
+    if (baritone::Settings::get().renderMobs) {
+        const auto& s = baritone::Settings::get();
+        frame.mobs = baritone::mobEspBoxes(player_.entities(), player_.position(), std::clamp(s.renderMobsRadius, 4, 128), s.renderMobsPlayers);
+    }
+    if (baritone::Settings::get().renderItems) {  // ours: item ESP, drawn with the mob boxes
+        auto items = baritone::itemEspBoxes(player_.entities(), player_.position(), std::clamp(baritone::Settings::get().renderItemsRadius, 4, 128));
+        frame.mobs.insert(frame.mobs.end(), items.begin(), items.end());
+    }
     // ours: highlightBlocks, scanned off the game thread twice a second
     {
         const auto& s = baritone::Settings::get();
@@ -689,6 +817,8 @@ void Bot::onTick(void* level) {
         frame.highlighted = highlighted_;
     }
     updateLookingAt();
+    watchChests();
+    exportLiveItems();
     frame.player = player_.position();
     frame.goal = pathing.goal();
     frame.breaking = player_.breakingPos();
@@ -696,13 +826,20 @@ void Bot::onTick(void* level) {
     frame.clickTarget = clickTarget_;
     frame.clickStart = clickSelection_.dragStart();
     frame.selections = selectionBoxes();
+    if (baritone::Settings::get().renderProtectedZones)
+        if (auto snap = platform::WorldTracker::get().snapshot())
+            if (auto policy = snap->protection())
+                for (const auto& zone : policy->zones()) frame.protectedZones.emplace_back(zone.bounds.min(), zone.bounds.max());
     frame.build = baritone_->builder().bounds();
     if (schematics_.loaded() || !placements_.entries().empty()) {
         const bool textured = static_cast<bool>(platform::PathRenderer::get().ghostTextures());
         if (!schematicPreview_ || ticks_ % 10 == 0 || schematicPreviewRevision_ != schematics_.revision() ||
             texturedSchematicPreview_ != textured) {
             perf::Scope previewTiming(perf::Metric::Preview);
-            auto cells = placements_.preview(*tracker.snapshot(), {feet.x, feet.y, feet.z}, schematics_, 512, textured);
+            const auto& settings = baritone::Settings::get();
+            const auto limit = static_cast<std::size_t>(std::clamp(settings.schematicPreviewLimit, 64, 8192));
+            auto cells = placements_.preview(*tracker.snapshot(), {feet.x, feet.y, feet.z}, schematics_, limit, textured,
+                                             settings.schematicPreviewCorrect);
             if (schematicPreviewRevision_ != schematics_.revision())
                 logger::debug("Schematic preview: {} difference boxes, origin {}", cells.size(), schematics_.origin());
             schematicPreview_ = std::make_shared<const decltype(cells)>(std::move(cells));
@@ -743,6 +880,130 @@ void Bot::updateLookingAt() {
     }
     if (line.empty()) lookingAt_.clear();
     platform::HudOverlay::get().setText(std::move(line));
+}
+
+// ours: chest memory. The bot already records a registered container whenever it opens one;
+// this adds the ones you open yourself (the block under the crosshair when the screen opened,
+// or its double-chest twin), so items you add or take out by hand are counted too. The memory is
+// saved per world whenever it changes.
+void Bot::watchChests() {
+    auto& storage = baritone_->storage();
+    if (!player_.containerOpen()) {
+        manualChest_.reset();
+        lastTargetBlock_.reset();
+        sdk::Level* level = player_.level();
+        const sdk::HitResult* hit = level ? level->hitResult() : nullptr;
+        if (mem::isReadable(hit, sizeof(sdk::HitResult)) && hit->type == 0)
+            lastTargetBlock_ = baritone::BlockPos{hit->block.x, hit->block.y, hit->block.z};
+    } else if (!player_.ownedContainerReady() && !storage.isActive()) {
+        if (!manualChest_) {
+            manualChest_ = std::string{};  // not one of ours unless found below
+            if (lastTargetBlock_) {
+                const auto target = *lastTargetBlock_;
+                for (const auto& [name, pos] : storage.locations())
+                    if (pos == target) { manualChest_ = name; break; }
+                if (manualChest_->empty()) {
+                    // the other half of a registered double chest opens the same inventory. Only a
+                    // 54-slot one, and only the chest it really pairs with: any chest next to a
+                    // registered one used to count, so the next double chest in a row overwrote it.
+                    const auto slots = player_.containerSlots();
+                    const auto opened = std::ranges::count_if(slots, [](const auto& s) { return baritone::storageSlot(s); });
+                    if (opened >= 54) {
+                        auto snap = platform::WorldTracker::get().snapshot();
+                        baritone::BlockStateInterface bsi(snap);
+                        if (auto partner = baritone::doubleChestPartner(bsi, target, storage.locations())) manualChest_ = *partner;
+                    } else if (opened == 0) {
+                        manualChest_.reset();  // its slots are not there yet: decide on a later tick
+                    }
+                }
+            }
+        }
+        if (!manualChest_->empty() && ticks_ % 5 == 0) storage.record(*manualChest_, player_.containerSlots());
+    }
+    if (storage.takeContentsChanged()) {
+        try { storage.saveContents(worldDataPath("storage_contents")); }
+        catch (const std::exception& error) { logger::warn("Could not save chest contents: {}", error.what()); }
+    }
+}
+
+namespace {
+std::string jsonString(std::string_view text) {
+    std::string out = "\"";
+    for (char c : text) {
+        if (c == '"' || c == '\\') out += '\\', out += c;
+        else if (static_cast<unsigned char>(c) < 0x20) out += std::format("\\u{:04x}", static_cast<int>(c));
+        else out += c;
+    }
+    return out + '"';
+}
+}  // namespace
+
+void Bot::exportLiveItems() {
+    if (ticks_ % 40 != 0 || !baritone_) return;
+    std::map<std::string, int> inventory;
+    for (int i = 0; i < 36; ++i) {
+        const auto stack = player_.hotbar(i);
+        if (!stack.name.empty() && stack.count > 0) inventory[stack.name] += stack.count;
+    }
+    std::string body = "  \"inventory\": {";
+    bool first = true;
+    for (const auto& [item, count] : inventory) {
+        body += std::format("{}{}: {}", first ? "" : ", ", jsonString(item), count);
+        first = false;
+    }
+    body += "},\n  \"chests\": [";
+    const auto& storage = baritone_->storage();
+    // the second half of a double chest opens the same 54 slots as the first: say whose twin it is
+    std::vector<std::pair<std::string, baritone::BlockPos>> seenDoubles;
+    first = true;
+    for (const auto& [name, pos] : storage.locations()) {
+        const auto seen = storage.observations().find(name);
+        std::string twin;
+        for (const auto& [other, p] : storage.locations()) {  // a second name for the same block
+            if (other == name) break;
+            if (p == pos) { twin = other; break; }
+        }
+        if (twin.empty() && seen != storage.observations().end() && seen->second.slots == 54) {
+            for (const auto& [other, p] : seenDoubles)
+                if (p.y == pos.y && std::abs(p.x - pos.x) + std::abs(p.z - pos.z) == 1) { twin = other; break; }
+            if (twin.empty()) seenDoubles.emplace_back(name, pos);
+        }
+        body += std::format("{}\n    {{\"name\": {}, \"x\": {}, \"y\": {}, \"z\": {}, \"twinOf\": {}",
+                            first ? "" : ",", jsonString(name), pos.x, pos.y, pos.z,
+                            twin.empty() ? std::string("null") : jsonString(twin));
+        first = false;
+        if (seen == storage.observations().end()) {
+            body += ", \"seen\": false, \"items\": {}}";
+            continue;
+        }
+        body += std::format(", \"seen\": true, \"observedAt\": {}, \"slots\": {}, \"items\": {{",
+                            seen->second.observedAt, seen->second.slots);
+        bool firstItem = true;
+        for (const auto& [item, count] : seen->second.items) {
+            body += std::format("{}{}: {}", firstItem ? "" : ", ", jsonString(item), count);
+            firstItem = false;
+        }
+        body += "}}";
+    }
+    body += "\n  ]\n";
+    const std::string world = worldIsLocal() || baritone::Settings::get().remoteWorldName.empty()
+                                  ? worldKey_ : baritone::Settings::get().remoteWorldName;
+    body = std::format("  \"world\": {},\n", jsonString(world)) + body;
+    if (body == lastLiveItems_) return;
+    try {
+        const auto file = paths::dataDir() / "live_items.json";
+        auto tmp = file;
+        tmp += ".tmp";
+        {
+            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+            out << "{\n  \"version\": 1,\n  \"updated\": " << std::time(nullptr) << ",\n" << body << "}\n";
+            if (!out) return;
+        }
+        std::filesystem::rename(tmp, file);
+        lastLiveItems_ = std::move(body);
+    } catch (const std::exception& error) {
+        logger::warn("Could not write live_items.json: {}", error.what());
+    }
 }
 
 // Baritone's MemoryBehavior.onPlayerDeath: a "death" waypoint where the player died.

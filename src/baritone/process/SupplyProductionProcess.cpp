@@ -1,4 +1,5 @@
 #include "baritone/process/SupplyProductionProcess.h"
+#include <set>
 #include "baritone/Baritone.h"
 #include <algorithm>
 #include <format>
@@ -20,6 +21,8 @@ bool farmedInput(const std::string& item) {
            item == "minecraft:pumpkin" || item == "minecraft:melon_slice";
 }
 }
+
+std::string SupplyProductionProcess::smeltInput(const std::string& output) { return furnaceInput(output); }
 
 std::vector<std::string> SupplyProductionProcess::harvestBlocks(const std::string& item) {
     // Only deterministic ordinary drops. In particular, never treat raw ores as
@@ -56,6 +59,7 @@ void SupplyProductionProcess::start(const RecipeBook& book, BlockPos station, st
     station_=station; origin_=baritone_.playerFeet(); supply_=std::move(supply); delivery_=std::move(delivery);
     furnace_ = furnace; farmRadius_ = farmRadius;
     ticks_=rounds_=0; failure_.clear(); harvest_.clear(); phase_=Phase::Plan; supplied_=succeeded_=false; active_=true;
+    supplyChests_.clear(); fetch_.clear();
 }
 bool SupplyProductionProcess::isActive() { return active_ && !baritone_.pauser().paused(); }
 void SupplyProductionProcess::onLostControl() {
@@ -138,13 +142,47 @@ std::optional<PathingCommand> SupplyProductionProcess::onTick(bool failed,bool s
     if(!planning_.valid()) {
         if(++rounds_>64)return stop("Production acquisition exceeded 64 planning passes");
         planningStock_=stock;
-        planning_=std::async(std::launch::async,[book=book_,item=item_,remaining,stock=std::move(stock)] {return book.plan(item,remaining,stock);});
+        // ours: the supply chests' remembered contents count as stock too; what the plan takes
+        // from them beyond the inventory is fetched before crafting
+        auto combined=stock;
+        if (!supplyChests_.empty()) {
+            std::set<std::string> items;
+            for (const auto& name:supplyChests_)
+                if (auto seen=baritone_.storage().observations().find(name); seen!=baritone_.storage().observations().end())
+                    for (const auto& [id,count]:seen->second.items) items.insert(id);
+            for (const auto& id:items) combined[id]+=baritone_.storage().stored(supplyChests_,id);
+        }
+        planning_=std::async(std::launch::async,[book=book_,item=item_,remaining,stock=std::move(combined)] {return book.plan(item,remaining,stock);});
         return PathingCommand{nullptr,PathingCommandType::RequestPause};
     }
     if(planning_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return PathingCommand{nullptr,PathingCommandType::RequestPause};
     ProductionPlan plan;
     try{plan=planning_.get();}catch(const std::exception& error){return stop(error.what());}
     if(stock!=planningStock_)return PathingCommand{nullptr,PathingCommandType::RequestPause};
+    if (!supplyChests_.empty()) {
+        // used from stock beyond what the inventory holds = to take from the chests
+        std::map<std::string,int> fetch;
+        std::map<std::string,int> used;
+        for (const auto& name:supplyChests_)
+            if (auto seen=baritone_.storage().observations().find(name); seen!=baritone_.storage().observations().end())
+                for (const auto& [id,count]:seen->second.items) used.emplace(id,0);
+        for (auto& [id,unused]:used) {
+            const int total=stock[id]+baritone_.storage().stored(supplyChests_,id);
+            const auto left=plan.remaining.find(id);
+            const int consumed=total-(left==plan.remaining.end()?0:left->second);
+            const int inInventory=stock[id];
+            if (consumed>inInventory) fetch[id]=std::min(2304,consumed-inInventory);
+        }
+        if (!fetch.empty()) {
+            if (fetch==fetch_) return stop("Could not take the ingredients from the chests (still missing after a supply pass)");
+            fetch_=fetch;
+            std::map<std::string,int> targets;
+            int total=0;
+            for (const auto& [id,count]:fetch) { if ((total+=count)>2304 || targets.size()>=36) break; targets[id]=p.countItem(id)+count; }
+            baritone_.logistics().start(std::move(targets),supplyChests_); phase_=Phase::Supply;
+            return PathingCommand{nullptr,PathingCommandType::Defer};
+        }
+    }
     if (plan.ready()) {
         baritone_.production().start(book_,station_,item_,remaining,true); phase_=Phase::Craft;
         return PathingCommand{nullptr,PathingCommandType::Defer};

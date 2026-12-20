@@ -18,7 +18,7 @@ Usage in the chat:
 
 Lists are written comma-separated (`#set blocksToAvoid minecraft:magma,minecraft:cactus`), colors as `r,g,b`. Changed settings are saved to `%LOCALAPPDATA%\BaritoneBedrock\settings.txt` and loaded again on the next injection.
 
-283 settings.
+303 settings.
 
 | Setting | Type | Default | Description |
 |---|---|---|---|
@@ -52,7 +52,13 @@ Lists are written comma-separated (`#set blocksToAvoid minecraft:magma,minecraft
 | `waterClutchMinFall` | integer | `5` | Shortest fall (in blocks) autoWaterClutch saves you from |
 | `waterClutchPickup` | boolean | `true` | autoWaterClutch picks the water back up after landing in it |
 | `waterClutchPickupDelayTicks` | integer | `5` | Ticks autoWaterClutch waits in the water before picking it back up (5 = 0.25 s) |
-| `renderDangerousBlocks` | boolean | `true` | Highlight nearby dangerous blocks (lava, fire, magma, powder snow, cactus...) through walls |
+| `renderMobs` | boolean | `false` | Mob ESP: outline hostile mobs through walls (red; creepers green, wardens purple) |
+| `renderMobsRadius` | integer | `48` | Mob ESP: how far away (blocks) mobs are outlined |
+| `renderMobsPlayers` | boolean | `false` | Mob ESP: outline other players too (blue) |
+| `renderMobsIgnoreDepth` | boolean | `true` | Mob ESP: draw the outlines through walls |
+| `renderItems` | boolean | `false` | Item ESP: outline dropped items through walls (yellow) |
+| `renderItemsRadius` | integer | `32` | Item ESP: how far away (blocks) dropped items are outlined |
+| `renderDangerousBlocks` | boolean | `true` | Highlight nearby dangerous blocks (lava, fire, spawners, shriekers, magma, powder snow, cactus...) through walls |
 | `dangerousBlocksRadius` | integer | `16` | How far around the player renderDangerousBlocks looks, in blocks (4-32) |
 | `dangerousBlocksRenderLimit` | integer | `256` | Most dangerous blocks highlighted at once (the closest ones) |
 | `dangerousBlocksIgnoreDepth` | boolean | `true` | Render the dangerous blocks through other blocks |
@@ -65,11 +71,21 @@ Lists are written comma-separated (`#set blocksToAvoid minecraft:magma,minecraft
 | `lookingAtHudX` | integer | `3` | Left edge of the lookingAtHud text, in scaled pixels from the window's left |
 | `lookingAtHudY` | integer | `38` | Top edge of the lookingAtHud box, in scaled pixels from the window's top (the game's coordinates box starts at 50) |
 | `autoEat` | boolean | `true` | Eat from the hotbar whenever the food level drops below autoEatBelow, until full (works without #survival on) |
+| `autoDefend` | boolean | `true` | During a task, fight hostile mobs within autoDefendRange with the best sword or axe in the hotbar, then go back to the task (wardens are run from, not fought) |
+| `autoDefendRange` | integer | `8` | autoDefend: how close (in blocks) a hostile mob must come before the bot fights it |
+| `autoDefendFleeBelow` | integer | `6` | autoDefend: below this health (out of 20) the bot runs from mobs instead of fighting |
+| `autoDefendIdle` | boolean | `false` | autoDefend and autoHeal also act when no task is running (while you play yourself) |
+| `autoHeal` | boolean | `true` | During a task, when health drops below autoHealBelow, eat and wait for health to come back to autoHealTo before going on |
+| `autoHealBelow` | integer | `12` | autoHeal starts when health (out of 20) drops below this |
+| `autoHealTo` | integer | `20` | autoHeal goes back to the task once health is this high (out of 20) |
 | `autoEatBelow` | integer | `12` | autoEat starts below this food level (20 = full; 12 = more than 4 hunger bars lost) |
 | `gatherExclude` | block list | *(empty)* | Schematic materials #gather never collects (also set from the control panel) |
 | `gatherDepositAtFreeSlots` | integer | `1` | #gather goes to its chest when this many or fewer inventory slots are free |
 | `gatherDepositOther` | boolean | `true` | When the inventory is still full after depositing materials, #gather also deposits other blocks and items (keeps tools, armor, food and throwaway blocks) |
 | `gatherKeepThrowaway` | integer | `64` | Throwaway blocks (acceptableThrowawayItems) #gather keeps for pillaring and bridging |
+| `gatherStoreInventoryFirst` | boolean | `true` | Gather: before going out, store the listed materials already in your inventory in the chests, so they are counted and cannot be used up as scaffolding |
+| `remoteWorldName` | text | *(empty)* | Name under which a world without a local save (a Realm or server) keeps its Baritone data between visits (#world name) |
+| `gatherItems` | text list | *(empty)* | Your own item list for #gather items (item=count entries), unrelated to a schematic |
 | `gatherCraftTable` | text | *(empty)* | Registered crafting table (#storage add) #gather crafts materials at; empty = crafted materials are only listed |
 | `gatherCraftFurnace` | text | *(empty)* | Registered furnace #gather smelts with (glass, stone, ingots); empty = no smelting |
 | `gatherCraftBatch` | integer | `128` | Most of one crafted material #gather makes before storing it (1-576) |
@@ -145,6 +161,7 @@ Lists are written comma-separated (`#set blocksToAvoid minecraft:magma,minecraft
 | `renderSelectionBoxes` | boolean | `true` | Render the boxes of blocks being broken/placed |
 | `renderSelection` | boolean | `true` | Render the #sel selection and the schematic being built |
 | `renderSelectionCorners` | boolean | `true` | Render the #sel pos1/pos2 corners |
+| `renderProtectedZones` | boolean | `true` | Outline #protect zones in purple: the zone's box, and a grid on its walls near you |
 | `buildIgnoreExisting` | boolean | `false` | Build: treat every non-air block as correct, only place in air |
 | `buildIgnoreBlocks` | block list | *(empty)* | Build: blocks that are always correct where they are |
 | `okIfAir` | block list | *(empty)* | Build: blocks the schematic wants that may stay air |
@@ -247,6 +264,9 @@ Lists are written comma-separated (`#set blocksToAvoid minecraft:magma,minecraft
 | `breakCorrectBlockPenaltyMultiplier` | decimal | `10.0` | Build: cost multiplier for breaking a correct block |
 | `placeIncorrectBlockPenaltyMultiplier` | decimal | `2.0` | Build: cost multiplier for placing a wrong block |
 | `schematicOrientationX` | boolean | `false` | Build: the highest X is the origin |
+| `schematicPreviewCorrect` | boolean | `true` | Schematic preview: outline blocks that are already right in green, as well as the ones still to do |
+| `schematicPreviewLimit` | integer | `2048` | Schematic preview: most blocks outlined at once, nearest first, problems before correct blocks (64-8192) |
+| `schematicFaceLook` | boolean | `true` | Schematic: on load and move here, turn the schematic so its longest side points the way you face, running forward and left from its bottom-right corner (the block in front of you, or typed coordinates) |
 | `schematicOrientationY` | boolean | `false` | Build: the highest Y is the origin |
 | `schematicOrientationZ` | boolean | `false` | Build: the highest Z is the origin |
 | `buildSchematicRotation` | text | `NONE` | Build: NONE, CLOCKWISE_90, CLOCKWISE_180, COUNTERCLOCKWISE_90 |

@@ -25,6 +25,7 @@
 #include "baritone/process/RailProcess.h"
 #include "baritone/process/ShulkerProcess.h"
 #include "baritone/process/SmeltProcess.h"
+#include "baritone/production/CraftingGrid.h"
 #include "baritone/process/CraftProcess.h"
 #include "baritone/process/ProductionProcess.h"
 #include "baritone/process/SupplyProductionProcess.h"
@@ -79,6 +80,8 @@ public:
     ShulkerProcess& shulker() { return shulker_; }
     SmeltProcess& smelt() { return smelt_; }
     CraftProcess& craft() { return craft_; }
+    // recipe layouts for crafting in the grid without the recipe book (recipe_grids.txt)
+    GridBook& craftingGrids() { return grids_; }
     ProductionProcess& production() { return production_; }
     SupplyProductionProcess& produce() { return produce_; }
     FurnacePoolProcess& workshop() { return workshop_; }
@@ -132,6 +135,7 @@ private:
     RailProcess rail_;
     ShulkerProcess shulker_;
     SmeltProcess smelt_;
+    GridBook grids_;
     CraftProcess craft_;
     ProductionProcess production_;
     SupplyProductionProcess produce_;

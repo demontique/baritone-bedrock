@@ -43,6 +43,7 @@ struct EntityInfo {
     std::string itemName;  // dropped items: "minecraft:diamond"
     int itemCount = 0;
     Vec3d position;        // feet
+    double width = 0.6, height = 1.8;  // ours: bounding box (mob ESP)
     bool isPlayer = false;
     bool isItem = false;
     std::optional<bool> baby, inLove, tamed, saddled;
@@ -130,6 +131,8 @@ public:
     virtual std::string transferError() const { return {}; }
     virtual std::vector<RecipeOption> recipes(std::string_view = {}) const { return {}; }
     virtual bool craftRecipe(const RecipeOption&) { return false; }
+    // The item in the crafting output slot (what the filled grid makes), empty when none.
+    virtual std::string craftOutputPreview() const { return {}; }
     virtual TransferState craftState() const { return TransferState::Idle; }
     virtual std::string craftError() const { return {}; }
     virtual RepairPreview repairPreview() const { return {}; }

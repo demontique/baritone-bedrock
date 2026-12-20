@@ -19,6 +19,9 @@ public:
     void cancelEverything();  // every process loses control
 
     Process* mostRecentInControl() const { return inControlThisTick_; }
+    // ours: who held control on the last completed tick. mostRecentInControl() is cleared at the
+    // start of each tick, so processes asking from isActive()/onTick() always see nullptr there.
+    Process* inControlLastTick() const { return inControlLastTick_; }
     const std::optional<PathingCommand>& mostRecentCommand() const { return command_; }
 
 private:

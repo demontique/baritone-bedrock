@@ -1,4 +1,5 @@
 #include "baritone/process/MineProcess.h"
+#include "baritone/utils/DebugLog.h"
 
 #include <algorithm>
 #include <cmath>
@@ -30,9 +31,10 @@ void MineProcess::mine(int quantity, BlockFilter filter) {
     filter_ = std::move(filter);
     desiredQuantity_ = quantity;
     tickCount_ = 0;
+    startHave_ = -1;
     if (baritone_.world() && !Settings::get().legitMine) {  // legitMine: only what is seen (addNearby)
         knownOreLocations_ = searchWorld(*baritone_.world(), *filter_, baritone_.playerFeet(),
-                                              Settings::get().mineMaxOreLocationsCount, Settings::get().maxScanChunkRadius);
+                                              Settings::get().mineMaxOreLocationsCount, Settings::get().maxScanChunkRadius, true);
     }
     warnIfNoPickaxe();
     if (baritone_.world()) {
@@ -90,6 +92,7 @@ void MineProcess::warnIfNoPickaxe() {
 }
 
 void MineProcess::onLostControl() {
+    idleTicks_ = 0; lastHave_ = -1; failedCalcs_ = 0;
     filter_.reset();
     desiredQuantity_ = 0;
     knownOreLocations_.clear();
@@ -172,6 +175,15 @@ bool MineProcess::addNearby() {
             }
     knownOreLocations_ = prune(*ctx, knownOreLocations_, dropped);
     return true;
+}
+
+// The protected zone forbidding breaking that contains `pos`, if any.
+std::optional<ProtectionPolicy::Zone> MineProcess::noBreakZoneAt(CalculationContext& ctx, const BlockPos& pos) {
+    if (!ctx.protection) return std::nullopt;
+    for (const auto& zone : ctx.protection->zones()) {
+        if ((zone.mode & ProtectionPolicy::NoModify) && zone.bounds.contains(pos)) return zone;
+    }
+    return std::nullopt;
 }
 
 bool MineProcess::plausibleToBreak(CalculationContext& ctx, const BlockPos& pos) {
@@ -286,6 +298,19 @@ std::optional<PathingCommand> MineProcess::updateGoal() {
         knownOreLocations_.clear();
     }
     if (!Settings::get().legitMine && !Settings::get().exploreForBlocks) return std::nullopt;
+    // ours: inside a protected zone that forbids breaking, exploring cannot dig anything and only
+    // wanders through the open spaces of the zone. Say why and stop instead.
+    if (auto zone = noBreakZoneAt(ctx, baritone_.playerFeet())) {
+        const BlockPos lo = zone->bounds.min(), hi = zone->bounds.max();
+        const auto now = std::chrono::steady_clock::now();
+        if (now - lastZoneMessage_ > std::chrono::seconds(30)) lastZoneMessage_ = now, baritone_.logDirect(std::format("You are inside protected zone '{}' ({} {} {} to {} {} {}), where the bot may not "
+                                        "break blocks, and there is no {} to mine outside it nearby. Go outside the zone "
+                                        "first, or change it with #protect (#protect list).",
+                                        zone->name, lo.x, lo.y, lo.z, hi.x, hi.y, hi.z, filter_->toString()),
+                            true);
+        stoppedInZone_ = true;
+        return std::nullopt;
+    }
     // nothing known: go down to the mining level, then branch mine away from where we got there
     // (Baritone's branchPointRunaway keeping legitMineYLevel; first going straight to the level
     // makes the bot dig down instead of wandering on the surface)
@@ -318,11 +343,56 @@ std::optional<PathingCommand> MineProcess::updateGoal() {
 }
 
 std::optional<PathingCommand> MineProcess::onTick(bool calcFailed, bool isSafeToCancel) {
+    auto command = tick(calcFailed, isSafeToCancel);
+    if (filter_) reportStall(command, calcFailed);
+    return command;
+}
+
+void MineProcess::reportStall(const std::optional<PathingCommand>& command, bool calcFailed) {
+    if (calcFailed) ++failedCalcs_;
+    const BlockPos feet = baritone_.playerFeet();
+    const int have = countHave();
+    const bool breaking = baritone_.controls().input(Input::ClickLeft);  // digging a slow block
+    if (have != lastHave_ || feet != lastFeet_ || breaking) {
+        lastHave_ = have; lastFeet_ = feet; idleTicks_ = 0;
+        return;
+    }
+    if (++idleTicks_ % 100 != 0) return;
+    CalculationContext* ctx = baritone_.liveContext();
+    std::string nearest = "none";
+    if (!knownOreLocations_.empty() && ctx) {
+        const auto& p = *std::ranges::min_element(knownOreLocations_, [&](const BlockPos& a, const BlockPos& b) { return a.distSq(feet) < b.distSq(feet); });
+        const auto& props = ctx->props(p.x, p.y, p.z);
+        nearest = std::format("{} ({:.1f} away, now {}{})", p, std::sqrt(static_cast<double>(p.distSq(feet))), props.name,
+                              ctx->permitsModify(p) ? "" : ", protected");
+    }
+    int freeSlots = 0;
+    for (int i = 0; i < 36; ++i) if (baritone_.player().hotbar(i).name.empty()) ++freeSlots;
+    std::string zone = "none";
+    if (ctx) if (auto z = noBreakZoneAt(*ctx, feet)) zone = z->name;
+    const char* type = !command ? "none" : command->type == PathingCommandType::RequestPause ? "pause"
+                     : command->type == PathingCommandType::Defer ? "defer" : "path";
+    const auto line = std::format(
+        "Mine idle {} s: {} known targets, nearest {}; returned {} (goal {}); pathing {}, failed calcs {}, on ground {}; "
+        "have {} of {}; free inventory slots {}; feet {} (protected zone: {})",
+        idleTicks_ / 20, knownOreLocations_.size(), nearest, type, command && command->goal ? command->goal->toString().substr(0, 80) : "none",
+        baritone_.pathing().isPathing() ? "yes" : "no", failedCalcs_, baritone_.player().onGround() ? "yes" : "no",
+        have, desiredQuantity_, freeSlots, feet, zone);
+    debugLog(line);
+    if (idleTicks_ == 300) {
+        std::string why = freeSlots == 0 ? " Your inventory is full." : "";
+        baritone_.logDirect("Mine: nothing done for 15 s." + why + " " + line, true);
+    }
+}
+
+std::optional<PathingCommand> MineProcess::tick(bool calcFailed, bool isSafeToCancel) {
     if (!filter_ || !baritone_.liveContext()) return std::nullopt;
     if (desiredQuantity_ > 0) {
         int have = countHave();
+        if (startHave_ < 0) startHave_ = have;
         if (have >= desiredQuantity_) {
-            baritone_.logDirect(std::format("Collected {} {}; #mine complete", have, filter_->toString()), false);
+            baritone_.logDirect(std::format("Mined {} {} ({} in your inventory); #mine complete",
+                                            startHave_ < 0 ? 0 : have - startHave_, filter_->toString(), have), false);
             cancel();
             return std::nullopt;
         }
@@ -360,7 +430,7 @@ std::optional<PathingCommand> MineProcess::onTick(bool calcFailed, bool isSafeTo
     int interval = Settings::get().mineGoalUpdateInterval;
     if (interval != 0 && tickCount_++ % interval == 0 && !Settings::get().legitMine) {
         scan_.start(baritone_.world(), *filter_, baritone_.playerFeet(), Settings::get().mineMaxOreLocationsCount,
-                    Settings::get().maxScanChunkRadius);
+                    Settings::get().maxScanChunkRadius, true);
     }
 
     // an ore straight above us in a shaft: just break it
@@ -386,8 +456,31 @@ std::optional<PathingCommand> MineProcess::onTick(bool calcFailed, bool isSafeTo
         }
     }
     auto command = updateGoal();
+    // ours: already standing where the goal wants us (a target's column) with nothing broken above:
+    // the path search has nowhere to go and the bot would wait forever. Break the nearest target
+    // within reach instead.
+    if (command && command->goal && command->goal->isInGoal(feet.x, feet.y, feet.z) && baritone_.player().onGround() &&
+        isSafeToCancel) {
+        ExecContext ec{baritone_.player(), ctx, baritone_.inventory(), feet};
+        std::vector<BlockPos> near = knownOreLocations_;
+        std::ranges::sort(near, [&](const BlockPos& a, const BlockPos& b) { return a.distSq(feet) < b.distSq(feet); });
+        for (const BlockPos& p : near) {
+            if (p.distSq(feet) > 36) break;
+            const BlockProps& state = ctx.props(p.x, p.y, p.z);
+            if (state.type == BlockType::Air || helper::avoidBreaking(ctx, p.x, p.y, p.z, state)) continue;
+            if (p.x == feet.x && p.z == feet.z && p.y < feet.y) continue;  // not the block under us
+            if (auto rot = movement_helper::reachable(ec, p)) {
+                MovementState& c = baritone_.controls();
+                c.setTarget({*rot, true});
+                movement_helper::switchToBestToolFor(ec, state);
+                if (ec.isLookingAt(p) || ec.playerRotations().isReallyCloseTo(*rot)) c.setInput(Input::ClickLeft, true);
+                return PathingCommand{nullptr, PathingCommandType::RequestPause};
+            }
+        }
+    }
     if (!command) {
-        baritone_.logDirect("No more " + filter_->toString() + " within reach; #mine complete", false);
+        if (!std::exchange(stoppedInZone_, false))
+            baritone_.logDirect("No more " + filter_->toString() + " within reach; #mine complete", false);
         cancel();
         return std::nullopt;
     }

@@ -18,8 +18,29 @@ bool ProtectionPolicy::permitsEntry(BlockPos p) const {
     return std::ranges::none_of(zones_, [&](const Zone& z) { return (z.mode & NoEntry) && z.bounds.contains(p); });
 }
 bool ProtectionPolicy::permitsModify(BlockPos p) const {
-    return std::ranges::none_of(zones_, [&](const Zone& z) { return (z.mode & NoModify) && z.bounds.contains(p); });
+    if (std::ranges::none_of(zones_, [&](const Zone& z) { return (z.mode & NoModify) && z.bounds.contains(p); })) return true;
+    // "both" zones stay locked; in plain modify zones the bot's own blocks and the build area are free
+    if (std::ranges::any_of(zones_, [&](const Zone& z) { return z.mode == Both && z.bounds.contains(p); })) return false;
+    return ProtectionExemptions::get().exempt(p);
 }
+bool ProtectionPolicy::permitsPlace(BlockPos p) const {
+    return std::ranges::none_of(zones_, [&](const Zone& z) { return z.mode == Both && z.bounds.contains(p); });
+}
+
+ProtectionExemptions& ProtectionExemptions::get() { static ProtectionExemptions instance; return instance; }
+void ProtectionExemptions::notePlaced(BlockPos p) {
+    std::unique_lock lock(mutex_);
+    if (placed_.size() >= 200000) placed_.erase(placed_.begin());  // bounded; very old scaffolding drops first by position
+    placed_.insert(p);
+}
+void ProtectionExemptions::forgetPlaced(BlockPos p) { std::unique_lock lock(mutex_); placed_.erase(p); }
+void ProtectionExemptions::setBuildArea(std::optional<Selection> area) { std::unique_lock lock(mutex_); build_ = area; }
+bool ProtectionExemptions::exempt(BlockPos p) const {
+    std::shared_lock lock(mutex_);
+    return (build_ && build_->contains(p)) || placed_.contains(p);
+}
+std::size_t ProtectionExemptions::placedCount() const { std::shared_lock lock(mutex_); return placed_.size(); }
+void ProtectionExemptions::clear() { std::unique_lock lock(mutex_); placed_.clear(); build_.reset(); }
 bool ProtectionPolicy::permitsSegment(BlockPos from, BlockPos to) const {
     // Segment-vs-box intersection, expanded for the player's 0.6x1.8 body.
     // Unlike endpoint-only checks this also covers parkour and long falls.

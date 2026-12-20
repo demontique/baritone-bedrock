@@ -82,6 +82,8 @@ public:
     // still missing in loaded chunks) in the background, then collect them into the chests.
     // run=false only lists the materials (control panel checklist, #gather list).
     void startSchematicGather(std::vector<std::string> chests, bool full, bool run = true);
+    // #gather items: the gatherItems list, no schematic needed
+    void startItemGather(std::vector<std::string> chests);
     bool gatherReading() const { return gatherPending_; }
     // manualAutoTool (hooks/GameHooks: GameMode::startDestroyBlock / continueDestroyBlock):
     // the game starts or keeps breaking a block, called on the game thread.
@@ -93,6 +95,11 @@ public:
     bool buildAssistanceEnabled() const { return assistEnabled_; }
     const auto& buildHint() const { return assistHint_; }
     const std::string& worldName() const { return worldName_; }
+    // #world name: keep a Realm's or server's data under a name (remoteWorldName). Applies at once
+    // when the current world has no local save; this visit's data is carried over.
+    void setRemoteWorldName(std::string name);
+    void openWorldData();
+    bool worldIsLocal() const { return worldKey_.starts_with("local-"); }
     std::filesystem::path worldDataPath(const std::string& category, bool perDimension = true) const;
     baritone::PortalGraph& portals() { return portals_; }
     void startPortalJourney(const std::string& destination);
@@ -168,6 +175,15 @@ private:
     // lookingAtHud: the block under the crosshair, drawn over the game window
     void updateLookingAt();
     std::string lookingAt_;
+    // ours: chest memory, a registered container you opened yourself
+    void watchChests();
+    // ours: live_items.json in the data folder, the inventory and the remembered contents of every
+    // registered container, rewritten (every 2 s at most) when they change. Read by the
+    // materials page installed as a desktop app.
+    void exportLiveItems();
+    std::string lastLiveItems_;
+    std::optional<baritone::BlockPos> lastTargetBlock_;
+    std::optional<std::string> manualChest_;
     std::vector<baritone::DangerBlock> dangers_;  // renderDangerousBlocks
     std::vector<baritone::HighlightedBlock> highlighted_;  // highlightBlocks
     std::future<std::vector<baritone::HighlightedBlock>> highlightJob_;
@@ -250,6 +266,8 @@ private:
     bool diagnosticsStopped_ = false;
     std::string loadingSchematicName_;
     baritone::BlockPos loadingSchematicOrigin_;
+    float loadingFaceYaw_ = 0;        // ours: schematicFaceLook, the way the player faced when they asked
+    bool loadingAtFeet_ = false;
     bool loadingSchematicPreview_ = true;
     uint64_t worldGeneration_ = 0, loadingSchematicGeneration_ = 0;
     void pollSchematicLoad();

@@ -21,6 +21,8 @@ DangerKind dangerKind(const BlockProps& p) {
     if (p.fluid == Fluid::Lava || p.type == BlockType::Lava) return DangerKind::Lava;
     const auto n = shortName(p.name);
     if (n == "lava" || n == "flowing_lava" || n == "lava_cauldron") return DangerKind::Lava;
+    // what spawns hostile mobs: spawners, and sculk shriekers (they summon the Warden)
+    if (n == "mob_spawner" || n == "trial_spawner" || n == "sculk_shrieker") return DangerKind::Spawner;
     if (p.type == BlockType::Fire || n == "fire" || n == "soul_fire" || n == "campfire" || n == "soul_campfire")
         return DangerKind::Fire;
     if (p.type == BlockType::Magma || p.type == BlockType::Cactus || p.type == BlockType::SweetBerryBush ||

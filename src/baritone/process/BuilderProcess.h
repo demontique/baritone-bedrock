@@ -92,6 +92,14 @@ private:
     std::map<BlockPos, int> stuckHere_;
     int recenterTicks_ = 0;
     int failedCalcs_ = 0;  // path calculations failed in a row
+    // ours: stall report. Ticks since the builder last clicked a block or placed one, and why the
+    // last tick returned what it did.
+    int idleTicks_ = 0;
+    bool actedThisTick_ = false;
+    const char* lastReason_ = "";
+    std::size_t lastBreakGoals_ = 0, lastPlaceGoals_ = 0;
+    void reportStall(const std::optional<PathingCommand>& command);
+    void setBuildArea();
 };
 
 }  // namespace baritone

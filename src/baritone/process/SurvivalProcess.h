@@ -1,6 +1,8 @@
 #pragma once
 #include <chrono>
 #include <string>
+#include <optional>
+#include <vector>
 #include "baritone/process/Process.h"
 namespace baritone {
 class SurvivalProcess : public Process {
@@ -36,5 +38,19 @@ private:
     std::chrono::steady_clock::time_point autoEatRetry_{};
     mutable bool warnedNoFood_ = false;
     void mode(std::string next);
+    // ours: autoDefend / autoHeal, built in, during any task
+    struct Hostile { uint64_t id; std::string type; Vec3d position; double distanceSq; };
+    std::vector<Hostile> hostiles(double range) const;
+    std::optional<Hostile> defendTarget() const;
+    bool taskContext();
+    bool wantsHeal() const;
+    std::optional<PathingCommand> fight(const Hostile& target, bool failed);
+    bool healing_ = false, fighting_ = false;
+    int healTicks_ = 0, attackTicks_ = 0;
+    std::chrono::steady_clock::time_point lastTask_{}, autoHealRetry_{};
+public:
+    static bool isHostile(const std::string& type);
+    // best sword or axe in the hotbar, -1 if none (ours: autoDefend)
+    static int weaponScore(const std::string& item);
 };
 }

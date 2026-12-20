@@ -20,8 +20,8 @@ std::vector<PageControl> pageControls;
 HWND playerBox = nullptr, breakToggleBtn = nullptr, placeToggleBtn = nullptr;
 HWND updateCheckButton = nullptr, fullscreenButton = nullptr, autoUpdateButton = nullptr;
 HWND autoToolBtn = nullptr, switchBackBtn = nullptr, autoEatBtn = nullptr, clutchBtn = nullptr, eatBelowBox = nullptr, clutchFallBox = nullptr;
-HWND pickupBtn = nullptr, pickupDelayBox = nullptr;
-HWND dangerBtn = nullptr, blockNameBtn = nullptr, highlightBox = nullptr, craftTableBox = nullptr, craftFurnaceBox = nullptr;
+HWND pickupBtn = nullptr, pickupDelayBox = nullptr, gatherItemsBox = nullptr, defendBtn = nullptr, healBtn = nullptr;
+HWND dangerBtn = nullptr, mobsBtn = nullptr, itemsBtn = nullptr, blockNameBtn = nullptr, highlightBox = nullptr, craftTableBox = nullptr, craftFurnaceBox = nullptr;
 
 bool logRefreshPending = true;
 std::string lastLog;
@@ -44,7 +44,11 @@ void updateFeatures() {
     toggle(autoEatBtn, L"Auto eat", "autoEat");
     toggle(clutchBtn, L"Water clutch", "autoWaterClutch");
     toggle(pickupBtn, L"Auto pickup", "waterClutchPickup");
+    toggle(defendBtn, L"Auto defend", "autoDefend");
+    toggle(healBtn, L"Auto heal", "autoHeal");
     toggle(dangerBtn, L"Danger ESP", "renderDangerousBlocks");
+    toggle(mobsBtn, L"Mob ESP", "renderMobs");
+    toggle(itemsBtn, L"Item ESP", "renderItems");
     toggle(blockNameBtn, L"Block name", "lookingAtHud");
     const auto mirror = [](HWND box, const std::string& key) {
         if (box && GetFocus() != box && !field(key).empty() && utf8(value(box)) != field(key)) SetWindowTextW(box, wide(field(key)).c_str());
@@ -85,11 +89,16 @@ std::wstring materialLabel(std::string item) {
 void updateGatherList() {
     if (!gatherList) return;
     // the crafting stations follow the bot's settings whenever they change there
-    static std::string mirroredTable = "\x01", mirroredFurnace = "\x01";
-    for (auto [box, key, last] : {std::tuple{craftTableBox, "gatherCraftTable", &mirroredTable}, std::tuple{craftFurnaceBox, "gatherCraftFurnace", &mirroredFurnace}})
+    static std::string mirroredTable = "\x01", mirroredFurnace = "\x01", mirroredItems = "\x01";
+    for (auto [box, key, last] : {std::tuple{craftTableBox, "gatherCraftTable", &mirroredTable}, std::tuple{craftFurnaceBox, "gatherCraftFurnace", &mirroredFurnace},
+                                  std::tuple{gatherItemsBox, "gatherItems", &mirroredItems}})
         if (box && GetFocus() != box && latestFields.contains(key) && field(key) != *last) { *last = field(key); SetWindowTextW(box, wide(*last).c_str()); }
     if (chestBox && GetWindowTextLengthW(chestBox) == 0 && !field("gather_chest").empty())
-        SetWindowTextW(chestBox, wide(splitField(field("gather_chest"), ',').front()).c_str());
+    {
+        std::wstring names;
+        for (const auto& name : splitField(field("gather_chest"), ',')) names += (names.empty() ? L"" : L", ") + wide(name);
+        SetWindowTextW(chestBox, names.c_str());
+    }
     struct Row { std::string item, required, collected, state; };
     std::vector<Row> rows;
     for (const auto& entry : splitField(field("gather_materials"), ';')) {
@@ -378,34 +387,41 @@ void createControls() {
     panelButton(schematics, L"Materials needed", 449, 356, 180, Requirements);
     panelButton(schematics, L"Repair / build", 258, 400, 180, Repair);
     panelButton(schematics, L"Clear placement", 449, 400, 180, Clear);
+    panelButton(schematics, L"Show all layers", 258, 444, 180, AllLayers);
+    panelButton(schematics, L"Clear red blocks", 449, 444, 180, ClearWrong);
 
-    panelButton(schematics, L"0°", 685, 264, 86, Rotate0);
-    panelButton(schematics, L"90°", 780, 264, 86, Rotate90);
-    panelButton(schematics, L"180°", 875, 264, 86, Rotate180);
-    panelButton(schematics, L"270°", 970, 264, 86, Rotate270);
-    panelButton(schematics, L"Mirror X", 685, 332, 179, MirrorX);
-    panelButton(schematics, L"Reset mirror", 873, 332, 183, MirrorNone);
+    panelButton(schematics, L"↺  Turn left", 685, 262, 179, RotateLeft, 32);
+    panelButton(schematics, L"Turn right  ↻", 873, 262, 183, RotateRight, 32);
+    panelButton(schematics, L"0°", 685, 300, 86, Rotate0, 26);
+    panelButton(schematics, L"90°", 780, 300, 86, Rotate90, 26);
+    panelButton(schematics, L"180°", 875, 300, 86, Rotate180, 26);
+    panelButton(schematics, L"270°", 970, 300, 86, Rotate270, 26);
+    panelButton(schematics, L"Mirror X", 685, 352, 179, MirrorX, 28);
+    panelButton(schematics, L"Reset mirror", 873, 352, 183, MirrorNone, 28);
     panelButton(schematics, L"Build guide", 685, 400, 179, ManualBuild);
     panelButton(schematics, L"Export 3D view", 873, 400, 183, TexturedPreview);
     panelButton(schematics, L"Technical audit", 685, 444, 371, TechnicalAudit);
 
     // Gather page.
-    chestBox = panelEdit(gathering, L"", 258, 264, 200, L"Chest name");
-    panelButton(gathering, L"Read materials", 468, 264, 140, GatherRead);
-    panelButton(gathering, L"Gather all", 618, 264, 120, GatherAll);
-    panelButton(gathering, L"Only missing", 746, 264, 112, GatherMissing);
-    panelButton(gathering, L"Scan chest", 866, 264, 92, GatherScan);
-    panelButton(gathering, L"Stop", 966, 264, 90, GatherStop);
-    panelButton(gathering, L"Include all", 936, 342, 120, GatherIncludeAll, 28);
-    craftTableBox = panelEdit(gathering, L"", 350, 374, 170, L"Crafting table");
-    craftFurnaceBox = panelEdit(gathering, L"", 528, 374, 170, L"Furnace (optional)");
-    panelButton(gathering, L"Set crafting", 706, 374, 130, GatherCraftSet);
-    panelButton(gathering, L"No crafting", 844, 374, 110, GatherCraftOff);
+    chestBox = panelEdit(gathering, L"", 258, 258, 200, L"Chests: A, B, C");
+    panelButton(gathering, L"Read materials", 468, 258, 140, GatherRead);
+    panelButton(gathering, L"Gather all", 618, 258, 120, GatherAll);
+    panelButton(gathering, L"Only missing", 746, 258, 112, GatherMissing);
+    panelButton(gathering, L"Scan chest", 866, 258, 92, GatherScan);
+    panelButton(gathering, L"Stop", 966, 258, 90, GatherStop);
+    gatherItemsBox = panelEdit(gathering, L"", 258, 300, 470, L"Your item list: oak_log 128, cobblestone 256, diamond 10");
+    panelButton(gathering, L"Save list", 736, 300, 120, GatherItemsSave);
+    panelButton(gathering, L"Gather my list", 864, 300, 192, GatherItemsStart);
+    panelButton(gathering, L"Include all", 936, 386, 120, GatherIncludeAll, 28);
+    craftTableBox = panelEdit(gathering, L"", 350, 418, 170, L"Crafting table");
+    craftFurnaceBox = panelEdit(gathering, L"", 528, 418, 170, L"Furnace (optional)");
+    panelButton(gathering, L"Set crafting", 706, 418, 130, GatherCraftSet);
+    panelButton(gathering, L"No crafting", 844, 418, 110, GatherCraftOff);
     {
         INITCOMMONCONTROLSEX common{sizeof(common), ICC_LISTVIEW_CLASSES};
         InitCommonControlsEx(&common);
         gatherList = control(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_TABSTOP,
-            258, 416, 798, 154, GatherListId);
+            258, 460, 798, 110, GatherListId);
         ListView_SetExtendedListViewStyle(gatherList, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
         SetWindowTheme(gatherList, L"DarkMode_Explorer", nullptr);
         if (auto header = ListView_GetHeader(gatherList)) SetWindowTheme(header, L"DarkMode_ItemsView", nullptr);
@@ -428,14 +444,18 @@ void createControls() {
     autoEatBtn = panelButton(featuresPage, L"Auto eat  —", 685, 290, 371, FeatureAutoEat, 36);
     eatBelowBox = panelEdit(featuresPage, L"", 685, 358, 120, L"12");
     panelButton(featuresPage, L"Set", 813, 358, 90, FeatureEatSet);
+    defendBtn = panelButton(featuresPage, L"Auto defend  —", 685, 396, 181, FeatureDefend, 30);
+    healBtn = panelButton(featuresPage, L"Auto heal  —", 875, 396, 181, FeatureHeal, 30);
     clutchBtn = panelButton(featuresPage, L"Water clutch  —", 258, 478, 181, FeatureClutch, 36);
     pickupBtn = panelButton(featuresPage, L"Auto pickup  —", 448, 478, 181, FeaturePickup, 36);
     clutchFallBox = panelEdit(featuresPage, L"", 310, 526, 56, L"5");
     pickupDelayBox = panelEdit(featuresPage, L"", 450, 526, 76, L"0.25");
     panelButton(featuresPage, L"Set", 534, 526, 95, FeatureClutchSet);
-    dangerBtn = panelButton(featuresPage, L"Danger ESP  —", 685, 478, 181, FeatureDanger, 36);
-    blockNameBtn = panelButton(featuresPage, L"Block name  —", 875, 478, 181, FeatureBlockName, 36);
-    highlightBox = panelEdit(featuresPage, L"", 685, 526, 273, L"Highlight: diamond, iron_ore...");
+    dangerBtn = panelButton(featuresPage, L"Danger ESP  —", 685, 478, 120, FeatureDanger, 36);
+    mobsBtn = panelButton(featuresPage, L"Mob ESP  —", 811, 478, 120, FeatureMobs, 36);
+    itemsBtn = panelButton(featuresPage, L"Item ESP  —", 937, 478, 119, FeatureItems, 36);
+    blockNameBtn = panelButton(featuresPage, L"Block name  —", 685, 526, 120, FeatureBlockName, 36);
+    highlightBox = panelEdit(featuresPage, L"", 811, 526, 147, L"Highlight: diamond...");
     panelButton(featuresPage, L"Set", 966, 526, 90, FeatureHighlightSet);
 
     // Commands page.
@@ -610,9 +630,13 @@ void paintPanel(HWND hwnd) {
         heading(L"PLACEMENT", 258, 212, 342);
         heading(L"TRANSFORM & TOOLS", 685, 212, 342);
         label(L"SCHEMATIC FILE", 258, 242, 342);
-        label(L"ROTATION", 685, 242, 342);
-        label(L"MIRROR", 685, 310, 342);
-        label(L"BOT HELPERS", 685, 378, 342);
+        {
+            const auto rotation = field("schematic_rotation");
+            label(rotation.empty() ? std::wstring(L"ROTATION") : L"ROTATION · NOW " + wide(rotation) + L"°", 685, 242, 342);
+            const auto mirror = field("schematic_mirror");
+            label(mirror == "2" ? L"MIRROR · X" : mirror == "1" ? L"MIRROR · Z" : L"MIRROR", 685, 334, 342);
+        }
+        label(L"BOT HELPERS", 685, 384, 342);
         card(contentX, 528, contentWidth, 52);
         fill(dc, rect(258, 549, 8, 8), accent);
         label(L"SCHEMATIC", 274, 544, 110);
@@ -623,9 +647,9 @@ void paintPanel(HWND hwnd) {
         drawText(dc, wide(loaded), rect(390, 542, 660, 24), boldFont, foreground);
     }
     if (selectedPage == GatherPage) {
-        card(contentX, 196, contentWidth, 124);
-        heading(L"GATHER SCHEMATIC MATERIALS", 258, 212, 500);
-        label(L"CHEST · register it first with #storage add <name> x y z", 258, 240, 798);
+        card(contentX, 196, contentWidth, 168);
+        heading(L"GATHER MATERIALS", 258, 210, 500);
+        label(L"CHESTS · one or more, separated by commas, filled in order · register each with #storage add <name> x y z", 258, 234, 798);
         const auto state = field("gather_state");
         const auto rows = splitField(field("gather_materials"), ';');
         int done = 0, craft = 0, excluded = 0;
@@ -635,15 +659,15 @@ void paintPanel(HWND hwnd) {
             done += parts[3] == "Done"; excluded += parts[3] == "Excluded";
             craft += parts[3] == "Needs crafting" || parts[3] == "Crafting" || parts[3] == "Can't craft";
         }
-        std::wstring summary = state.empty() ? L"Load a schematic on the Build page, then read its materials."
+        std::wstring summary = state.empty() ? L"Load a schematic on the Build page and read its materials, or type your own list."
             : wide(state) + L" · " + std::to_wstring(done) + L"/" + std::to_wstring(rows.size()) + L" materials done";
         if (craft) summary += L" · " + std::to_wstring(craft) + (field("gatherCraftTable").empty() ? L" need crafting (set a table below)" : L" to craft");
         if (excluded) summary += L" · " + std::to_wstring(excluded) + L" excluded";
-        drawText(dc, summary, rect(258, 288, 798, 22), boldFont, foreground);
-        card(contentX, 332, contentWidth, 248);
-        heading(L"MATERIALS · UNTICK TO EXCLUDE", 258, 346, 500);
-        label(L"Full inventory → chest → keep collecting.", 520, 346, 400);
-        label(L"CRAFT AT", 258, 382, 90);
+        drawText(dc, summary, rect(258, 338, 798, 22), boldFont, foreground);
+        card(contentX, 376, contentWidth, 204);
+        heading(L"MATERIALS · UNTICK TO EXCLUDE", 258, 390, 500);
+        label(L"Full inventory → chest → keep collecting.", 520, 390, 400);
+        label(L"CRAFT AT", 258, 426, 90);
     }
     if (selectedPage == FeaturesPage) {
         card(contentX, 196, halfWidth, 236);
@@ -652,11 +676,10 @@ void paintPanel(HWND hwnd) {
         label(L"Breaking a block by hand switches to the", 258, 240, 371);
         label(L"fastest tool in your hotbar, then back.", 258, 258, 371);
         label(L"Works with any input; off while the bot mines.", 258, 386, 371);
-        heading(L"AUTO EAT", 685, 212, 342);
+        heading(L"AUTO EAT · DEFEND · HEAL", 685, 212, 342);
         label(L"Eats the best food in your hotbar until full", 685, 240, 371);
         label(L"when food drops below this level (20 = full):", 685, 258, 371);
         label(L"EAT BELOW", 685, 336, 120);
-        label(L"12 = more than 4 hunger bars lost.", 685, 400, 371);
         card(contentX, 444, halfWidth, 136);
         card(rightX, 444, halfWidth, 136);
         heading(L"WATER BUCKET CLUTCH", 258, 456, 342);

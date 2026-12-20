@@ -4,6 +4,8 @@
 
 #include <cmath>
 
+#include "baritone/world/Protection.h"
+
 namespace baritone {
 
 Baritone::Baritone(PlayerContext& player, Notify notify)
@@ -46,6 +48,7 @@ Baritone::Baritone(PlayerContext& player, Notify notify)
       backfill_(*this),
       elytra_(*this),
       inventoryPauser_(*this) {
+    ProtectionExemptions::get().clear();  // ours: a new session has placed nothing yet
     // same priorities as Baritone: all default (-1), ties broken by activation order
     control_.registerProcess(&customGoal_);
     control_.registerProcess(&getToBlock_);

@@ -688,6 +688,11 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
             chat::info(std::format("{} last-seen matches; #storage scan all refreshes registered containers", found)); return;
         }
         if (args.size() == 2 && args[0] == "scan") { bot.baritone().logistics().survey(args[1] == "all" ? "" : args[1]); return; }
+        if (args.size() > 2 && args[0] == "scan") {  // several chests: #storage scan A B C
+            try { bot.baritone().logistics().survey(std::vector<std::string>(args.begin() + 1, args.end())); }
+            catch (const std::invalid_argument& error) { throw CommandError(error.what()); }
+            return;
+        }
         if (args.size() == 2 && args[0] == "sort") {
             if (bot.baritone().logistics().isActive() || (bot.baritone().workshop().isActive() || bot.baritone().produce().isActive() || bot.baritone().production().executing())) throw CommandError("Finish current production/logistics first");
             storage.sort(args[1]); return;
@@ -803,11 +808,61 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         bot.saveSettings();
         show();
     }});
-    manager.add({{"gather"}, "gather <chest> [chest...] [full|remaining] | list [full|remaining] | status | stop | exclude <item...> | include <item...> | excluded | craft <table> [furnace] | craft off",
-        "Collect the materials of the loaded schematic (crafting and smelting the rest) and store them in registered chests", [&bot](const Args& args) {
+    manager.add({{"gather"}, "gather <chest> [chest...] [full|remaining] | items add|remove|set|clear|start <chest> | list [full|remaining] | status | stop | exclude <item...> | include <item...> | excluded | craft <table> [furnace] | craft off",
+        "Collect the materials of the loaded schematic, or your own item list (#gather items), crafting and smelting the rest, and store them in registered chests", [&bot](const Args& args) {
         auto& gather = bot.baritone().gather();
         auto& excluded = baritone::Settings::get().gatherExclude;
         const std::string action = args.empty() ? "status" : args[0];
+        if (action == "items") {
+            auto& entries = baritone::Settings::get().gatherItems;
+            auto items = baritone::GatherProcess::itemList(entries);
+            const std::string sub = args.size() < 2 ? "list" : args[1];
+            auto show = [&] {
+                if (items.empty()) { chat::info("Your item list is empty. Example: #gather items add oak_log 128 cobblestone 256 diamond 10"); return; }
+                std::string text;
+                for (const auto& [item, count] : items) text += std::format("{}{} {}", text.empty() ? "" : ", ", item, count);
+                chat::info("Item list: " + text + ". Start with #gather items start <chest>");
+            };
+            if (sub == "list" && args.size() <= 2) { show(); return; }
+            if (sub == "clear" && args.size() == 2) { entries.clear(); bot.saveSettings(); chat::info("Item list cleared"); return; }
+            if (sub == "start") {
+                std::vector<std::string> chests(args.begin() + 2, args.end());
+                bot.prepareTasks();
+                bot.cancelAll();
+                try { bot.startItemGather(std::move(chests)); }
+                catch (const std::invalid_argument& error) { throw CommandError(error.what()); }
+                return;
+            }
+            if (sub != "add" && sub != "set" && sub != "remove")
+                throw CommandError("Usage: #gather items [list] | add <item> [count]... | remove <item>... | set <item> [count]... | clear | start <chest> [chest...]");
+            const std::vector<std::string> words(args.begin() + 2, args.end());
+            if (sub == "remove") {
+                if (words.empty()) throw CommandError("Usage: #gather items remove <item> [item...]");
+                for (const auto& word : words) items.erase(baritone::BlockFilter::normalize(word));
+            } else {
+                std::vector<std::pair<std::string, uint64_t>> parsed;
+                try { parsed = baritone::GatherProcess::parseItems(words); }
+                catch (const std::invalid_argument& error) { throw CommandError(error.what()); }
+                if (sub == "add" && parsed.empty()) throw CommandError("Usage: #gather items add <item> [count] [item [count]...]");
+                if (sub == "set") items.clear();
+                for (const auto& [item, count] : parsed) {
+                    items[item] = count;
+                    if (!baritone::GatherProcess::sourceBlocks(item).empty()) continue;
+                    if (!baritone::SupplyProductionProcess::smeltInput(item).empty())
+                        chat::info(std::format("{} is smelted: set a furnace with #gather craft <table> <furnace>", item));
+                    else if (item.ends_with("_ore"))
+                        chat::info(std::format("Note: ore blocks drop items: list what they drop (raw_iron, raw_gold, diamond, coal...), not {}", item));
+                    else if (!bot.recipeBook().recipes().contains(item))
+                        chat::info(std::format("Note: no block drops {} and no crafting recipe for it is known; it will be skipped", item));
+                    else if (baritone::Settings::get().gatherCraftTable.empty())
+                        chat::info(std::format("{} is crafted: set a crafting table with #gather craft <table>", item));
+                }
+            }
+            entries = baritone::GatherProcess::itemEntries(items);
+            bot.saveSettings();
+            show();
+            return;
+        }
         if (action == "craft") {
             auto& s = baritone::Settings::get();
             const auto& locations = bot.baritone().storage().locations();
@@ -961,14 +1016,16 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
         auto begin = events.size() > 8 ? events.size() - 8 : 0;
         for (std::size_t i = begin; i < events.size(); ++i) chat::info("[" + events[i].code + "] " + events[i].message);
     }});
-    manager.add({{"protect"}, "protect <add name entry|modify|both | remove name | list>", "Persist protected zones from the newest selection", [&bot](const Args& args) {
+    manager.add({{"protect"}, "protect <add name entry|modify|both | radius name r [x y z] [modify|entry|both] [column] | remove name | list>", "Persist protected zones from the newest selection or a radius around a block", [&bot](const Args& args) {
         auto world = bot.baritone().world();
         if (!world || !bot.player().valid()) throw CommandError("Enter a world first");
         auto current = world->protection();
         auto next = std::make_shared<baritone::ProtectionPolicy>(current ? *current : baritone::ProtectionPolicy{});
         if (args.size() == 1 && args[0] == "list") {
             chat::info(std::format("{} protected zones in this world/dimension", next->zones().size()));
-            for (const auto& zone : next->zones()) chat::info(std::format("{}: {} to {}, mode {}", zone.name, zone.bounds.min(), zone.bounds.max(), int(zone.mode)));
+            for (const auto& zone : next->zones())
+                chat::info(std::format("{}: {} to {}, {}", zone.name, zone.bounds.min(), zone.bounds.max(),
+                    zone.mode == baritone::ProtectionPolicy::NoEntry ? "no entry" : zone.mode == baritone::ProtectionPolicy::NoModify ? "no breaking (building, chests and its own blocks allowed)" : "no entry, breaking or placing"));
             return;
         }
         if (args.size() == 3 && args[0] == "add") {
@@ -976,9 +1033,44 @@ void registerModuleCommands(CommandManager& manager, Bot& bot) {
             if (selections.empty()) throw CommandError("Make a selection with #sel first");
             const auto mode = args[2] == "entry" ? baritone::ProtectionPolicy::NoEntry : args[2] == "modify" ? baritone::ProtectionPolicy::NoModify : args[2] == "both" ? baritone::ProtectionPolicy::Both : baritone::ProtectionPolicy::Mode(0);
             next->add({args[1], selections.back(), mode});
+        } else if (args.size() >= 3 && args[0] == "radius") {
+            // ours: #protect radius <name> <r> [x y z] [modify|entry|both] [column]. A square zone r
+            // blocks out from the block in every direction (column: the full world height), so
+            // gathering, mining and building leave it alone. Without coordinates: where you stand.
+            const int radius = parseInt(args[2], "radius");
+            if (radius < 0 || radius > 512) throw CommandError("Radius must be 0-512");
+            const auto p = bot.player().position();
+            const baritone::BlockPos feet{int(std::floor(p.x)), int(std::floor(p.y + 0.1251)), int(std::floor(p.z))};
+            baritone::BlockPos centre = feet;
+            std::size_t next_ = 3;
+            if (args.size() >= 6) {
+                try {
+                    centre = {parseCoord(args[3], feet.x, "x"), parseCoord(args[4], feet.y, "y"), parseCoord(args[5], feet.z, "z")};
+                    next_ = 6;
+                } catch (const CommandError&) { centre = feet; }
+            }
+            auto mode = baritone::ProtectionPolicy::NoModify;
+            bool column = false;
+            for (std::size_t i = next_; i < args.size(); ++i) {
+                std::string word = args[i];
+                std::ranges::transform(word, word.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                if (word == "modify") mode = baritone::ProtectionPolicy::NoModify;
+                else if (word == "entry") mode = baritone::ProtectionPolicy::NoEntry;
+                else if (word == "both") mode = baritone::ProtectionPolicy::Both;
+                else if (word == "column") column = true;
+                else throw CommandError("Usage: #protect radius <name> <radius> [x y z] [modify|entry|both] [column]");
+            }
+            const int bottom = column ? world->minY() : centre.y - radius, top = column ? world->maxY() - 1 : centre.y + radius;
+            const baritone::Selection box{{centre.x - radius, bottom, centre.z - radius}, {centre.x + radius, top, centre.z + radius}};
+            next->remove(args[1]);  // same name: replace it
+            next->add({args[1], box, mode});
+            chat::info(std::format("Protected '{}': {} blocks around {}{} ({} to {}); the bot will not {} there",
+                args[1], radius, centre, column ? ", full height" : "", box.min(), box.max(),
+                mode == baritone::ProtectionPolicy::NoEntry ? "walk" : mode == baritone::ProtectionPolicy::NoModify
+                    ? "mine or break blocks (it still builds, opens chests and breaks blocks it placed itself)" : "walk, break or place blocks"));
         } else if (args.size() == 2 && args[0] == "remove") {
             if (!next->remove(args[1])) throw CommandError("Protected zone not found");
-        } else throw CommandError("Usage: #protect add <name> <entry|modify|both>, #protect remove <name>, #protect list");
+        } else throw CommandError("Usage: #protect add <name> <entry|modify|both>, #protect radius <name> <radius> [x y z] [modify|entry|both] [column], #protect remove <name>, #protect list");
         bot.applyProtection(std::move(next));
         chat::info("Protected zones saved. Bot activity stopped so the next task uses the new policy");
     }});

@@ -17,6 +17,8 @@
 #include "TestWorld.h"
 #include "baritone/utils/DangerousBlocks.h"
 #include "baritone/utils/BlockHighlight.h"
+#include "baritone/utils/MobEsp.h"
+#include "baritone/production/CraftingGrid.h"
 #include "TestPlayer.h"
 #include "SimPlayer.h"
 #include "baritone/Settings.h"
@@ -1655,6 +1657,66 @@ TEST(mine_filter_wood_means_every_log) {
     CHECK(two.matchesName("minecraft:oak_log") && two.matchesName("minecraft:birch_log"));
 }
 
+TEST(protected_modify_zone_allows_building_chests_and_the_bots_own_blocks) {
+    auto& exemptions = ProtectionExemptions::get();
+    exemptions.clear();
+    ProtectionPolicy policy;
+    policy.add({"base", {{0, 0, 0}, {10, 10, 10}}, ProtectionPolicy::NoModify});
+    policy.add({"vault", {{20, 0, 0}, {22, 2, 2}}, ProtectionPolicy::Both});
+    const BlockPos inside{5, 5, 5}, outside{15, 5, 5}, vault{21, 1, 1};
+    CHECK(!policy.permitsModify(inside) && policy.permitsModify(outside));  // natural blocks stay
+    CHECK(policy.permitsPlace(inside) && !policy.permitsPlace(vault));     // build / open chests, not in "both"
+    exemptions.notePlaced(inside);                                           // the bot placed it
+    CHECK(policy.permitsModify(inside) && !policy.permitsModify({5, 6, 5}));
+    exemptions.setBuildArea(Selection{{1, 1, 1}, {3, 3, 3}});               // a schematic being built
+    CHECK(policy.permitsModify({2, 2, 2}) && !policy.permitsModify({4, 4, 4}));
+    exemptions.setBuildArea(Selection{{20, 0, 0}, {22, 2, 2}});
+    CHECK(!policy.permitsModify(vault));                                     // "both" stays locked even then
+    exemptions.setBuildArea(std::nullopt);
+    CHECK(!policy.permitsModify({2, 2, 2}));
+    exemptions.clear();
+    CHECK(!policy.permitsModify(inside));
+    // pathing may place (scaffold) inside the modify zone but not dig there
+    TestWorld world(1);
+    auto shared = std::make_shared<ProtectionPolicy>(policy);
+    world.snapshot()->setProtection(shared);
+    CalculationContext ctx(world.snapshot(), {}, true);
+    ctx.allowPlace = ctx.allowBreak = ctx.hasThrowaway = true;
+    CHECK(ctx.costOfPlacingAt(5, 5, 5, ctx.props(5, 5, 5)) < costs::COST_INF);
+    CHECK(ctx.breakCostMultiplierAt(5, 0, 5, ctx.props(5, 0, 5)) >= costs::COST_INF);
+    CHECK(ctx.costOfPlacingAt(21, 1, 1, ctx.props(21, 1, 1)) >= costs::COST_INF);
+    world.snapshot()->setProtection({});
+}
+
+TEST(mine_skips_targets_inside_a_protected_radius) {
+    SettingsGuard guard;
+    Settings::get().exploreForBlocks = false;
+    Settings::get().legitMine = false;
+    TestWorld world(1);
+    world.floor(0, Blocks::get().stone);
+    world.set(3, 1, 0, Blocks::get().glass);
+    world.set(-6, 1, 0, Blocks::get().glass);
+    test::TestPlayer player;
+    Baritone bot(player, [](const std::string&, bool) {});
+    bot.tick(world.snapshot());
+    auto goalOf = [&] {
+        bot.mine().mine(0, BlockFilter({"minecraft:glass"}));
+        auto command = bot.mine().onTick(false, true);
+        std::string goal = command && command->goal ? command->goal->toString() : "none";
+        bot.mine().onLostControl();
+        return goal;
+    };
+    const auto before = goalOf();
+    CHECK_MSG(before == "GoalComposite{2 goals}", before);
+    auto policy = std::make_shared<ProtectionPolicy>();
+    policy->add({"base", {{2, -64, -1}, {4, 319, 1}}, ProtectionPolicy::NoModify});  // #protect radius base 1 3 1 0 column
+    world.snapshot()->setProtection(policy);
+    bot.tick(world.snapshot());
+    const auto after = goalOf();
+    CHECK_MSG(after != "none" && after != before && after.find("2 goals") == std::string::npos, after);  // only the one outside
+    world.snapshot()->setProtection({});
+}
+
 TEST(mine_surface_block_explores_instead_of_digging_down) {
     SettingsGuard guard;
     Settings::get().exploreForBlocks = true;
@@ -1675,6 +1737,106 @@ TEST(mine_surface_block_explores_instead_of_digging_down) {
     CHECK_MSG(wood.starts_with("GoalRunAway"), wood);
     const std::string diamond = goalOf("diamond");
     CHECK_MSG(diamond.starts_with("GoalYLevel"), diamond);  // ores still go down to their level
+}
+
+TEST(mine_in_a_blob_of_the_block_breaks_what_is_above_instead_of_waiting) {
+    // the report: #mine andesite in a big blob, a target right above the head. The goal (stand in
+    // that column) was already reached, nothing was broken and the bot waited for a path forever.
+    SettingsGuard guard;
+    Settings::get().legitMine = false;
+    TestWorld world(2);
+    world.fill(-32, -20, -32, 31, 20, 31, Blocks::get().stone);
+    world.fill(0, 1, 0, 0, 2, 0, kAir);
+    test::TestPlayer player;
+    player.inventory[0] = {"minecraft:diamond_pickaxe", 1};
+    Baritone bot(player, [](const std::string&, bool) {});
+    bot.tick(world.snapshot());
+    bot.mine().mine(500, BlockFilter({"minecraft:stone"}));
+    bool broke = false;
+    for (int i = 0; i < 300 && !broke; ++i) {
+        auto command = bot.mine().onTick(false, true);
+        const BlockPos feet = bot.playerFeet();
+        if (command && command->goal) CHECK_MSG(!command->goal->isInGoal(feet.x, feet.y, feet.z), command->goal->toString().substr(0, 120));
+        broke = command && command->type == PathingCommandType::RequestPause;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    CHECK(broke);
+    // a lone block straight above in a shaft is broken from below too
+    TestWorld shaft(2);
+    shaft.fill(-32, -20, -32, 31, 20, 31, Blocks::get().stone);
+    shaft.fill(0, 1, 0, 0, 3, 0, kAir);
+    shaft.set(0, 4, 0, Blocks::get().glass);
+    test::TestPlayer player2;
+    Baritone bot2(player2, [](const std::string&, bool) {});
+    bot2.tick(shaft.snapshot());
+    bot2.mine().mine(1, BlockFilter({"minecraft:glass"}));
+    std::optional<PathingCommand> c2;
+    for (int i = 0; i < 300; ++i) {
+        c2 = bot2.mine().onTick(false, true);
+        if (c2 && c2->type == PathingCommandType::RequestPause) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    CHECK(c2 && c2->type == PathingCommandType::RequestPause);
+}
+
+TEST(mine_deepslate_at_the_bottom_of_the_world_mines_what_is_around) {
+    // the report: #mine 1300 deepslate at Y=-59, deepslate all around, bedrock below -60:
+    // the bot said "Reached Y=-59: branch mining" and walked off
+    SettingsGuard guard;
+    Settings::get().legitMine = false;
+    BlockProps deep = BlockRegistry::get().props(Blocks::get().stone);
+    deep.name = "minecraft:deepslate";
+    deep.hardness = 3;
+    deep.states = {{"pillar_axis", "y"}};
+    const StateId deepslate = BlockRegistry::get().add(deep);
+    TestWorld world(2);
+    world.fill(-32, -64, -32, 31, -64, 31, Blocks::get().bedrock);
+    world.fill(-32, -63, -32, 31, 0, 31, deepslate);
+    world.fill(0, -59, 0, 0, -58, 0, kAir);
+    test::TestPlayer player;
+    player.feet = {0.5, -59, 0.5};
+    player.inventory[0] = {"minecraft:diamond_pickaxe", 1};
+    Baritone bot(player, [](const std::string&, bool) {});
+    bot.tick(world.snapshot());
+    std::vector<std::string> said;
+    bot.mine().mine(1300, BlockFilter({"deepslate"}));
+    auto command = bot.mine().onTick(false, true);
+    const std::string goal = command && command->goal ? command->goal->toString() : "none";
+    // mines what is here: breaks the block above at once, or paths to one; never branch-mines away
+    CHECK_MSG(goal.starts_with("GoalComposite") || (command && command->type == PathingCommandType::RequestPause), goal.substr(0, 200));
+    bot.mine().onLostControl();
+
+    // what it really was: the player stood in a big no-breaking zone. The nearest blocks were all
+    // protected, so nothing was left, and exploring just walked off through the open spaces.
+    auto protection = std::make_shared<ProtectionPolicy>();
+    protection->add({"base", Selection{{-20, -64, -20}, {20, 319, 20}}, ProtectionPolicy::NoModify});
+    world.snapshot()->setProtection(protection);
+    std::vector<std::string> log;
+    Baritone bot2(player, [&](const std::string& m, bool) { log.push_back(m); });
+    bot2.tick(world.snapshot());
+    bot2.mine().mine(1300, BlockFilter({"deepslate"}));
+    command = bot2.mine().onTick(false, true);
+    CHECK_MSG(!command || !command->goal || command->goal->toString().starts_with("GoalComposite"),
+              command->goal->toString().substr(0, 120));
+    const bool explained = std::ranges::any_of(log, [](const std::string& m) { return m.contains("protected zone 'base'"); });
+    // the 2-chunk test world ends at 32, so deepslate outside the zone (x 21..31) is the goal, or it explains
+    CHECK_MSG(explained || (command && command->goal), "neither a goal nor an explanation");
+    if (command && command->goal) {
+        // the goal is outside the zone: the scan skipped the protected blocks before keeping the 64 closest
+        CHECK(!explained);
+    }
+    bot2.mine().onLostControl();
+    // the whole loaded world protected: it says so and stops, no wandering
+    protection->add({"all", Selection{{-40, -64, -40}, {40, 319, 40}}, ProtectionPolicy::NoModify});
+    world.snapshot()->setProtection(protection);
+    log.clear();
+    Baritone bot3(player, [&](const std::string& m, bool) { log.push_back(m); });
+    bot3.tick(world.snapshot());
+    bot3.mine().mine(1300, BlockFilter({"deepslate"}));
+    command = bot3.mine().onTick(false, true);
+    CHECK(!command);
+    CHECK(std::ranges::any_of(log, [](const std::string& m) { return m.contains("protected zone 'base'") || m.contains("protected zone 'all'"); }));
+    CHECK(std::ranges::none_of(log, [](const std::string& m) { return m.contains("branch mining"); }));
 }
 
 TEST(mine_branch_goal_digs_down) {
@@ -2031,6 +2193,146 @@ TEST(schematic_workspace_preview_is_bounded_and_uses_live_states) {
     CHECK(work.preview(*world.snapshot(), {15, 1, 0}).empty());
 }
 
+TEST(schematic_preview_shows_correct_blocks_and_every_layer) {
+    const auto& blocks = Blocks::get();
+    TestWorld world(1);
+    using D = SchematicWorkspace::Difference;
+    // a 1x40x1 stone column: the bottom block is already placed, the rest are missing
+    world.set(0, 1, 0, blocks.stone);
+    auto column = std::make_shared<FillSchematic>(BlockPos{1, 40, 1}, DesiredBlock::block("minecraft:stone"));
+    SchematicWorkspace work;
+    work.load("column", column, {0, 1, 0});
+    auto cells = work.preview(*world.snapshot(), {0, 1, 0});
+    CHECK(cells.size() == 39);  // all layers, not just the 16 nearest the player's height
+    CHECK(std::ranges::any_of(cells, [](const auto& c) { return c.pos.y == 40; }));
+    CHECK(std::ranges::none_of(cells, [](const auto& c) { return c.difference == D::Correct; }));
+    cells = work.preview(*world.snapshot(), {0, 1, 0}, 16, 2048, false, true);
+    CHECK(cells.size() == 40 && cells.back().difference == D::Correct && cells.back().pos == (BlockPos{0, 1, 0}));
+    // a full list keeps the problems first and spreads them nearest-first, not bottom-up
+    cells = work.preview(*world.snapshot(), {0, 30, 0}, 16, 5, false, true);
+    CHECK(cells.size() == 5);
+    CHECK(std::ranges::all_of(cells, [](const auto& c) { return c.difference == D::Missing && std::abs(c.pos.y - 30) <= 2; }));
+    // a layer limit still narrows the preview
+    work.layer(std::pair{0, 0});
+    CHECK(work.preview(*world.snapshot(), {0, 1, 0}, 16, 2048, false, true).size() == 1);
+}
+
+TEST(mob_esp_outlines_enemies_nearest_first_with_their_size) {
+    auto entity = [](uint64_t id, const char* type, Vec3d at) {
+        EntityInfo e; e.id = id; e.type = type; e.position = at; return e;
+    };
+    std::vector<EntityInfo> list{
+        entity(1, "minecraft:zombie", {10, 64, 0}), entity(2, "minecraft:cow", {1, 64, 0}),
+        entity(3, "minecraft:creeper", {3, 64, 0}), entity(4, "minecraft:warden", {5, 64, 0}),
+        entity(5, "minecraft:enderman", {6, 64, 0}), entity(6, "minecraft:skeleton", {100, 64, 0}),
+        entity(7, "minecraft:zombie", {2, 64, 0})};
+    list[6].dead = true;
+    list[3].width = 0.9; list[3].height = 2.9;
+    EntityInfo player = entity(8, "minecraft:player", {4, 64, 0}); player.isPlayer = true; list.push_back(player);
+    const auto boxes = mobEspBoxes(list, {0, 64, 0}, 48, false);
+    CHECK(boxes.size() == 4);  // no cow, no far skeleton, no dead zombie, no player
+    CHECK(boxes[0].threat == MobThreat::Creeper && boxes[1].threat == MobThreat::Warden);
+    CHECK(boxes[2].threat == MobThreat::Neutral && boxes[3].threat == MobThreat::Hostile);
+    CHECK(std::abs(boxes[1].hi.y - boxes[1].lo.y - 2.9) < 1e-9 && std::abs(boxes[1].hi.x - boxes[1].lo.x - 0.9) < 1e-9);
+    CHECK(mobEspBoxes(list, {0, 64, 0}, 48, true).size() == 5);  // with players
+    CHECK(mobEspBoxes(list, {0, 64, 0}, 48, false, 2).size() == 2);
+    EntityInfo item = entity(9, "minecraft:item", {7, 64, 0}); item.isItem = true; item.width = item.height = 0.25;
+    EntityInfo farItem = entity(10, "minecraft:item", {60, 64, 0}); farItem.isItem = true;
+    list.push_back(item); list.push_back(farItem);
+    CHECK(mobEspBoxes(list, {0, 64, 0}, 48, false).size() == 4);  // items are not mobs
+    const auto items = itemEspBoxes(list, {0, 64, 0}, 32);
+    CHECK(items.size() == 1 && items[0].threat == MobThreat::Item && std::abs(items[0].hi.y - items[0].lo.y - 0.4) < 1e-9);
+}
+
+TEST(survival_defend_picks_hostiles_and_the_best_weapon) {
+    CHECK(SurvivalProcess::isHostile("minecraft:zombie") && SurvivalProcess::isHostile("minecraft:creeper"));
+    CHECK(!SurvivalProcess::isHostile("minecraft:enderman") && !SurvivalProcess::isHostile("minecraft:warden"));
+    CHECK(!SurvivalProcess::isHostile("minecraft:cow") && !SurvivalProcess::isHostile("minecraft:player"));
+    CHECK(SurvivalProcess::weaponScore("minecraft:cobblestone") < 0);
+    CHECK(SurvivalProcess::weaponScore("minecraft:diamond_sword") > SurvivalProcess::weaponScore("minecraft:iron_sword"));
+    CHECK(SurvivalProcess::weaponScore("minecraft:diamond_sword") > SurvivalProcess::weaponScore("minecraft:diamond_axe"));
+    CHECK(SurvivalProcess::weaponScore("minecraft:diamond_axe") > SurvivalProcess::weaponScore("minecraft:stone_sword"));
+    CHECK(SurvivalProcess::weaponScore("minecraft:netherite_axe") > SurvivalProcess::weaponScore("minecraft:diamond_sword"));
+    CHECK(SurvivalProcess::weaponScore("minecraft:diamond_pickaxe") < 0);  // not "_axe"
+}
+
+TEST(survival_fights_a_close_hostile_then_heals_before_the_task) {
+    SettingsGuard settings;
+    Settings::get().autoDefendIdle = true;  // no task process in this test
+    TestWorld world(1); test::TestPlayer player;
+    player.inventory[2] = {"minecraft:stone_sword", 1};
+    player.inventory[5] = {"minecraft:diamond_sword", 1};
+    player.inventory[7] = {"minecraft:cooked_beef", 8};
+    EntityInfo zombie; zombie.id = 7; zombie.type = "minecraft:zombie"; zombie.position = {0.5, 1, 3.0}; zombie.health = 20;
+    EntityInfo cow; cow.id = 8; cow.type = "minecraft:cow"; cow.position = {1.5, 1, 0.5};
+    player.nearby = {cow, zombie};
+    Baritone bot(player, [](const std::string&, bool) {}); bot.tick(world.snapshot());
+    auto& survival = bot.survival();
+    CHECK(survival.isActive());
+    for (int i = 0; i < 12 && player.attacks == 0; ++i) survival.onTick(false, true);
+    CHECK(player.attacks == 1 && player.selected == 5);  // the diamond sword, and the zombie, not the cow
+    CHECK(player.nearby[0].dead == false);
+    // hurt and hungry: eat, then wait for health before handing back
+    player.nearby.clear(); player.hitpoints = 8; player.hunger = 14;
+    CHECK(survival.isActive());
+    survival.onTick(false, true);
+    CHECK(player.selected == 7);  // the food
+    player.hunger = 20;
+    auto command = survival.onTick(false, true);
+    CHECK(command && command->type == PathingCommandType::RequestPause && survival.isActive());  // waiting for health
+    player.hitpoints = 20;
+    CHECK(!survival.isActive());
+    // a warden is run from, never attacked
+    EntityInfo warden; warden.id = 9; warden.type = "minecraft:warden"; warden.position = {0.5, 1, 3.0};
+    player.nearby = {warden};
+    CHECK(survival.isActive());
+    command = survival.onTick(false, true);
+    CHECK(player.attacks == 1 && command && command->goal);
+}
+
+TEST(survival_defends_during_any_task_but_not_when_idle) {
+    SettingsGuard settings;
+    TestWorld world(1); test::TestPlayer player;
+    player.inventory[5] = {"minecraft:diamond_sword", 1};
+    EntityInfo zombie; zombie.id = 7; zombie.type = "minecraft:zombie"; zombie.position = {0.5, 1, 3.0}; zombie.health = 20;
+    player.nearby = {zombie};
+    Baritone bot(player, [](const std::string&, bool) {});
+    // idle: you are playing yourself, so the bot leaves the zombie to you
+    for (int i = 0; i < 5; ++i) bot.tick(world.snapshot());
+    CHECK(player.attacks == 0);
+    // during a task (here a goto; gather, craft and storage trips count the same) it fights
+    bot.customGoal().setGoalAndPath(std::make_shared<GoalBlock>(20, 1, 0));
+    for (int i = 0; i < 40 && player.attacks == 0; ++i) bot.tick(world.snapshot());
+    CHECK(player.attacks == 1);
+    // #pause is not a task
+    player.nearby[0].dead = false; player.attacks = 0;
+    bot.cancelEverything();
+    bot.pauser().setPaused(true);
+    for (int i = 0; i < 60; ++i) bot.tick(world.snapshot());
+    CHECK(player.attacks == 0);
+}
+
+TEST(schematic_clear_wrong_breaks_only_red_blocks) {
+    auto source = std::make_shared<StaticSchematic>(BlockPos{4, 1, 1},
+        std::vector{DesiredBlock::block("minecraft:stone"), DesiredBlock::air(), DesiredBlock::any()},
+        std::vector{0, 0, 1, 2});
+    ClearWrongSchematic red(source, false), all(source, true);
+    BlockProps stone, dirt, air, grass;
+    stone.name = "minecraft:stone"; stone.type = BlockType::Other;
+    dirt.name = "minecraft:dirt"; dirt.type = BlockType::Other;
+    air.name = "minecraft:air"; air.type = BlockType::Air;
+    grass.name = "minecraft:short_grass"; grass.type = BlockType::Other; grass.replaceable = true;
+    using K = DesiredBlock::Kind;
+    CHECK(red.desired(0, 0, 0, stone).kind == K::Any);   // correct: left alone
+    CHECK(red.desired(0, 0, 0, dirt).kind == K::Air);    // red: broken
+    CHECK(red.desired(1, 0, 0, air).kind == K::Any);     // missing: nothing placed
+    CHECK(red.desired(1, 0, 0, grass).kind == K::Any);   // replaceable counts as missing, not red
+    CHECK(red.desired(2, 0, 0, dirt).kind == K::Any);    // orange only with extra
+    CHECK(all.desired(2, 0, 0, dirt).kind == K::Air);
+    CHECK(all.desired(3, 0, 0, dirt).kind == K::Any);    // the schematic does not care here
+    CHECK(!red.mayPlace(0, 0, 0));
+}
+
 TEST(schematic_workspace_transforms_materials_layers_and_build_share_placement) {
     SettingsGuard settings;
     auto log = DesiredBlock::block("minecraft:oak_log");
@@ -2061,6 +2363,55 @@ TEST(schematic_workspace_transforms_materials_layers_and_build_share_placement) 
     CHECK(rejected && !work.layers());
     work.clear();
     CHECK(!work.loaded() && !work.schematic());
+}
+
+TEST(schematic_turns_in_place_around_its_centre) {
+    auto source = std::make_shared<StaticSchematic>(BlockPos{6, 1, 2},
+        std::vector{DesiredBlock::air()}, std::vector<int>(12, 0));
+    SchematicWorkspace work;
+    work.load("wall", source, {100, 64, 200});
+    const auto centre = [&] { auto [a, b] = work.bounds(); return std::pair{a.x + b.x, a.z + b.z}; };
+    const auto before = centre();
+    work.rotate(1, true);
+    CHECK(work.schematic()->size() == (BlockPos{2, 1, 6}));
+    CHECK(work.origin() == (BlockPos{102, 64, 198}));
+    CHECK(centre() == before);
+    const auto revision = work.revision();
+    work.rotate(1, true);  // the same angle again changes nothing
+    CHECK(work.revision() == revision && work.origin() == (BlockPos{102, 64, 198}));
+    for (int turn = 2; turn <= 4; ++turn) work.rotate(turn, true);  // a full circle comes back to the start
+    CHECK(work.rotation() == 0 && work.origin() == (BlockPos{100, 64, 200}));
+}
+
+TEST(schematic_face_look_points_the_longest_side_forward) {
+    const BlockPos wide{10, 3, 4}, deep{4, 3, 10}, feet{0, 64, 0};
+    // The long axis must lie along the facing direction, whatever the file's own layout.
+    for (float yaw : {0.f, 90.f, 180.f, -90.f, 270.f, 44.f, -135.f}) {
+        for (auto size : {wide, deep}) {
+            const auto p = faceLook(size, yaw, feet, true);
+            BlockPos placed = size;
+            if (p.turns % 2) std::swap(placed.x, placed.z);
+            const int q = static_cast<int>(std::lround(yaw / 90.0));
+            const bool northSouth = ((q % 2) + 2) % 2 == 0;
+            CHECK(northSouth ? placed.z == 10 : placed.x == 10);
+            // bottom-right corner: the block just ahead of the player is the footprint's corner that is
+            // nearest them and on their right, and the rest runs forward and to the left
+            const BlockPos lo = p.origin, hi{p.origin.x + placed.x - 1, 64, p.origin.z + placed.z - 1};
+            const int facing = (((2 + q) % 4) + 4) % 4;
+            if (facing == 0) CHECK(hi.z == -1 && hi.x == 0);   // north: right is east (+X)
+            if (facing == 1) CHECK(lo.x == 1 && hi.z == 0);    // east: right is south (+Z)
+            if (facing == 2) CHECK(lo.z == 1 && lo.x == 0);    // south: right is west (-X)
+            if (facing == 3) CHECK(hi.x == -1 && lo.z == 0);   // west: right is north (-Z)
+            CHECK(lo.y == 64);
+        }
+    }
+    // typed coordinates are the corner itself: facing south, the corner is the lowest X and Z
+    CHECK(faceLook(wide, 0, {5, 70, 5}, false).origin == (BlockPos{5, 70, 5}));
+    CHECK(faceLook(wide, 180, {5, 70, 5}, false).origin == (BlockPos{2, 70, -4}));
+    SchematicWorkspace work;
+    work.load("w", std::make_shared<FillSchematic>(wide, DesiredBlock::air()), feet);
+    work.rotate(1);
+    CHECK(work.unrotatedSize() == wide);
 }
 
 TEST(schematic_invalid_dimensions_and_indices_are_rejected) {
@@ -2289,7 +2640,7 @@ TEST(builder_places_a_tall_plant_only_when_both_cells_can_be_modified) {
     };
     CHECK(!clicks(std::make_shared<FillSchematic>(BlockPos{1, 1, 1}, base)));
     auto policy = std::make_shared<ProtectionPolicy>();
-    policy->add({"above plant", {origin.above(), origin.above()}, ProtectionPolicy::NoModify});
+    policy->add({"above plant", {origin.above(), origin.above()}, ProtectionPolicy::Both});  // a plain modify zone lets the builder in
     world.snapshot()->setProtection(policy);
     bot.tick(world.snapshot());
     CHECK(!clicks(source));
@@ -2813,6 +3164,12 @@ TEST(dangerous_blocks_show_lava_shells_closest_first) {
     CHECK(scanDangerousBlocks(bsi, {0, 1, 0}, 16, 5).size() == 5);
     CHECK(scanDangerousBlocks(bsi, {0, 1, 0}, 2, 100).empty());
     CHECK(dangerKind(BlockRegistry::get().props(Blocks::get().stone)) == DangerKind::None);
+    BlockProps spawner; spawner.name = "minecraft:mob_spawner";
+    CHECK(dangerKind(spawner) == DangerKind::Spawner);
+    spawner.name = "minecraft:trial_spawner";
+    CHECK(dangerKind(spawner) == DangerKind::Spawner);
+    spawner.name = "minecraft:sculk_shrieker";
+    CHECK(dangerKind(spawner) == DangerKind::Spawner);
 }
 
 TEST(highlighted_blocks_are_found_by_name_closest_first) {
@@ -2824,7 +3181,54 @@ TEST(highlighted_blocks_are_found_by_name_closest_first) {
     CHECK(found.back().pos == (BlockPos{0, 1, 9}));
     CHECK(found.front().color == highlightColor("minecraft:dirt", 0) && found.back().color == highlightColor("minecraft:sand", 1));
     CHECK(findHighlightedBlocks(*world.snapshot(), {"minecraft:sand"}, {0, 1, 0}, 5, 10).empty());   // out of range
-    CHECK(highlightColor("minecraft:deepslate_diamond_ore", 3) == (Color{60, 230, 255}));
+    CHECK(highlightColor("minecraft:deepslate_diamond_ore", 3) == (Color{40, 255, 60}));   // always green
+}
+
+TEST(crafting_grid_layouts_parse_and_place_shaped_recipes_top_left) {
+    GridBook book;
+    book.parse("BARITONE_GRIDS 1\n"
+               "\"minecraft:lever\" 1 1 2 2 1 \"minecraft:stick\" 1 \"minecraft:cobblestone\" 1 2\n"
+               "\"minecraft:chest\" 1 3 3 1 2 \"minecraft:oak_planks\" \"minecraft:birch_planks\" 1 1 1 1 0 1 1 1 1\n"
+               "\"minecraft:fire_charge\" 3 3 0 3 1 \"minecraft:blaze_powder\" 1 \"minecraft:coal\" 1 \"minecraft:gunpowder\" 1 2 3\n");
+    CHECK(book.size() == 3);
+    const auto* lever = book.find("lever");
+    CHECK(lever && lever->count == 1 && lever->ingredients.size() == 2);
+    CHECK(gridLayout(*lever) == (std::array<int, 9>{1, 0, 0, 2, 0, 0, 0, 0, 0}));   // stick above cobblestone
+    CHECK(gridLayout(*book.find("minecraft:chest")) == (std::array<int, 9>{1, 1, 1, 1, 0, 1, 1, 1, 1}));
+    const auto* charge = book.find("fire_charge");
+    CHECK(charge->shapeless && gridLayout(*charge) == (std::array<int, 9>{1, 2, 3, 0, 0, 0, 0, 0, 0}));
+    bool rejected = false;
+    try { book.parse("BARITONE_GRIDS 1\n\"minecraft:x\" 1 2 2 1 1 \"minecraft:stick\" 1 1 1\n"); } catch (const std::invalid_argument&) { rejected = true; }
+    CHECK(rejected);   // three cells for a 2x2 pattern
+}
+
+TEST(craft_lays_ingredients_out_in_the_grid_without_the_recipe_book) {
+    TestWorld world(1); world.floor(0, Blocks::get().stone);
+    test::TestPlayer player;
+    player.inventory[0] = {"minecraft:stick", 10}; player.inventory[0].stackKey = "stick"; player.inventory[0].maxStackSize = 64;
+    player.inventory[1] = {"minecraft:cobblestone", 10}; player.inventory[1].stackKey = "cobblestone"; player.inventory[1].maxStackSize = 64;
+    for (int i = 0; i < 9; ++i) player.externalSlots.push_back({"crafting_input_items", i, false, {}, 13});
+    auto cell = [&](int i) -> HotbarStack& { return player.externalSlots[i].stack; };
+    player.gridOutput = [&] {
+        for (int i = 0; i < 9; ++i) if (i != 0 && i != 3 && !cell(i).empty()) return std::string();
+        return cell(0).name == "minecraft:stick" && cell(0).count > 0 && cell(3).name == "minecraft:cobblestone" && cell(3).count > 0
+            ? std::string("minecraft:lever") : std::string();
+    };
+    player.onGridCraft = [&] {
+        --cell(0).count; --cell(3).count;
+        for (auto& slot : player.inventory)
+            if (slot.name == "minecraft:lever") { ++slot.count; return; }
+        for (auto& slot : player.inventory)
+            if (slot.empty()) { slot = {"minecraft:lever", 1}; slot.stackKey = "lever"; slot.maxStackSize = 64; return; }
+    };
+    Baritone bot(player, [](const std::string&, bool) {}); bot.tick(world.snapshot());
+    bot.craftingGrids().parse("BARITONE_GRIDS 1\n\"minecraft:lever\" 1 1 2 2 1 \"minecraft:stick\" 1 \"minecraft:cobblestone\" 1 2\n");
+    bot.craft().start({1, 1, 0}, "lever", 3, false);
+    for (int tick = 0; tick < 400 && bot.craft().isActive(); ++tick) bot.craft().onTick(false, true);
+    CHECK_MSG(bot.craft().succeeded(), bot.craft().failure());
+    CHECK(player.countItem("minecraft:lever") == 3 && player.countItem("minecraft:stick") == 7 && player.countItem("minecraft:cobblestone") == 7);
+    CHECK(player.recipeOptions.empty() && player.lastCraft.collection.empty());   // never used the recipe book
+    CHECK(std::ranges::all_of(player.externalSlots, [](const ContainerSlot& s) { return s.stack.empty() || s.stack.count == 0; }));
 }
 
 TEST(pretty_block_names) {
@@ -2868,6 +3272,64 @@ TEST(gather_plan_marks_exclusions_crafting_and_stored_materials) {
     bot.cancelEverything(); CHECK(!bot.gather().isActive());
 }
 
+TEST(gather_item_lists_parse_counts_and_round_trip_through_the_setting) {
+    auto items = GatherProcess::parseItems({"oak_log", "128,", "cobblestone,iron_ore=32", "diamond", "10"});
+    CHECK(items.size() == 4);
+    CHECK(items[0] == (std::pair<std::string, uint64_t>{"minecraft:oak_log", 128}));
+    CHECK(items[1] == (std::pair<std::string, uint64_t>{"minecraft:cobblestone", 64}));   // no count: a stack
+    CHECK(items[2] == (std::pair<std::string, uint64_t>{"minecraft:iron_ore", 32}));
+    CHECK(items[3] == (std::pair<std::string, uint64_t>{"minecraft:diamond", 10}));
+    CHECK(GatherProcess::parseItems({"stone 5 stone 7"}).front().second == 7);           // the last count wins
+    bool rejected = false;
+    try { GatherProcess::parseItems({"128 oak_log"}); } catch (const std::invalid_argument&) { rejected = true; }
+    CHECK(rejected);
+    rejected = false;
+    try { GatherProcess::parseItems({"oak_log 0"}); } catch (const std::invalid_argument&) { rejected = true; }
+    CHECK(rejected);
+    std::map<std::string, uint64_t> map(items.begin(), items.end());
+    const auto entries = GatherProcess::itemEntries(map);
+    CHECK(entries.size() == 4 && GatherProcess::itemList(entries) == map);
+}
+
+// A registered chest the bot has already looked into (empty), so a gather starts straight away.
+static void seenEmpty(Baritone& bot, const std::string& name) {
+    std::vector<ContainerSlot> slots;
+    for (int i = 0; i < 27; ++i) slots.push_back({"container_items", i, false, {}});
+    bot.storage().record(name, slots);
+}
+
+TEST(gather_runs_an_item_list_without_a_schematic) {
+    SettingsGuard settings;
+    TestWorld world(1); world.floor(0, Blocks::get().stone);
+    world.set(4, 1, 0, Blocks::get().dirt); world.set(5, 1, 0, Blocks::get().dirt);
+    test::TestPlayer player;
+    Baritone bot(player, [](const std::string&, bool) {}); bot.tick(world.snapshot());
+    bot.storage().addLocation("chest", {1, 1, 2});
+    seenEmpty(bot, "chest");
+    bot.gather().start(GatherProcess::itemList({"minecraft:dirt=2"}), {"chest"});
+    CHECK(bot.gather().running() && bot.gather().materials().size() == 1);
+    CHECK(bot.gather().materials().front().required == 2);
+    bot.gather().onTick(false, true);
+    CHECK(bot.gather().materials().front().state == GatherProcess::State::Gathering && bot.mine().isActive());
+}
+
+TEST(gather_uses_several_chests_once_each_in_order) {
+    SettingsGuard settings;
+    TestWorld world(1); world.floor(0, Blocks::get().stone);
+    test::TestPlayer player;
+    std::vector<std::string> log;
+    Baritone bot(player, [&](const std::string& text, bool) { log.push_back(text); }); bot.tick(world.snapshot());
+    bot.storage().addLocation("a", {1, 1, 2});
+    bot.storage().addLocation("b", {2, 1, 2});
+    bot.gather().start({{"minecraft:dirt", 5}}, {"a", "b", "a"});
+    CHECK(bot.gather().chests() == (std::vector<std::string>{"a", "b"}));
+    CHECK(std::ranges::any_of(log, [](const std::string& line) { return line.find("into 'a' and 'b' (filled in that order)") != std::string::npos; }));
+    CHECK(std::ranges::any_of(log, [](const std::string& line) { return line.find("Checking 'a' and 'b' first") != std::string::npos; }));
+    bool rejected = false;
+    try { bot.logistics().survey(std::vector<std::string>{"a", "nowhere"}); } catch (const std::invalid_argument&) { rejected = true; }
+    CHECK(rejected);
+}
+
 TEST(gather_crafts_unminable_materials_at_the_registered_table) {
     SettingsGuard settings;
     TestWorld world(1); world.floor(0, Blocks::get().stone);
@@ -2875,6 +3337,7 @@ TEST(gather_crafts_unminable_materials_at_the_registered_table) {
     Baritone bot(player, [](const std::string&, bool) {}); bot.tick(world.snapshot());
     bot.storage().addLocation("chest", {1, 1, 0});
     bot.storage().addLocation("table", {3, 1, 0});
+    seenEmpty(bot, "chest");
     const auto book = RecipeBook::vanillaBasics();
     auto state = [&] { return bot.gather().materials().front().state; };
     // without a table the planks are only listed and the run ends
@@ -2900,6 +3363,174 @@ TEST(gather_crafts_unminable_materials_at_the_registered_table) {
     bool rejected = false;
     try { bot.gather().start({{"minecraft:oak_planks", 1}}, {"chest"}, &book); } catch (const std::invalid_argument&) { rejected = true; }
     CHECK(rejected);
+}
+
+TEST(gather_counts_and_stores_inventory_materials_before_the_first_trip) {
+    SettingsGuard settings;
+    Settings::get().gatherKeepThrowaway = 0;
+    TestWorld world(1); world.floor(0, Blocks::get().stone);
+    test::TestPlayer player;
+    player.inventory[0] = {"minecraft:glass", 30}; player.inventory[0].isBlock = true;
+    player.inventory[1] = {"minecraft:dirt", 20}; player.inventory[1].isBlock = true;
+    player.inventory[2] = {"minecraft:diamond_pickaxe", 1};
+    for (int i = 0; i < 27; ++i) player.externalSlots.push_back({"container_items", i, false, {}});
+    std::vector<std::string> log;
+    Baritone bot(player, [&](const std::string& text, bool) { log.push_back(text); }); bot.tick(world.snapshot());
+    bot.storage().addLocation("chest", {1, 1, 0});
+    bot.gather().start({{"minecraft:glass", 50}, {"minecraft:dirt", 100}}, {"chest"});
+    CHECK(std::ranges::any_of(log, [](const std::string& line) {
+        return line.find("Counted from your inventory: 50 items of 2 materials (30 glass, 20 dirt); storing them first") != std::string::npos; }));
+    for (const auto& m : bot.gather().materials()) CHECK(bot.gather().collected(m) == (m.item == "minecraft:glass" ? 30u : 20u));
+    for (int i = 0; i < 400 && (bot.storage().isActive() || bot.gather().phaseName() != "Gathering"); ++i) {
+        bot.gather().onTick(false, true);
+        if (bot.storage().isActive()) bot.storage().onTick(false, true);
+        if (!bot.gather().isActive()) break;
+    }
+    int glass = 0, dirt = 0;
+    for (const auto& slot : player.externalSlots) {
+        if (slot.stack.name == "minecraft:glass") glass += slot.stack.count;
+        if (slot.stack.name == "minecraft:dirt") dirt += slot.stack.count;
+    }
+    CHECK_MSG(glass == 30 && dirt == 20, std::format("stored {} glass, {} dirt", glass, dirt));
+    CHECK(player.countItem("minecraft:diamond_pickaxe") == 1);  // not a material: stays
+    for (const auto& m : bot.gather().materials()) CHECK(m.inChest == (m.item == "minecraft:glass" ? 30u : 20u));
+}
+
+TEST(gather_reports_an_empty_inventory_and_can_skip_storing_first) {
+    SettingsGuard settings;
+    Settings::get().gatherStoreInventoryFirst = false;
+    TestWorld world(1); world.floor(0, Blocks::get().stone);
+    test::TestPlayer player;
+    std::vector<std::string> log;
+    Baritone bot(player, [&](const std::string& text, bool) { log.push_back(text); }); bot.tick(world.snapshot());
+    bot.storage().addLocation("chest", {1, 1, 0});
+    bot.gather().start({{"minecraft:dirt", 5}}, {"chest"});
+    CHECK(std::ranges::any_of(log, [](const std::string& line) { return line == "Nothing on the list is in your inventory yet"; }));
+}
+
+TEST(chest_memory_gives_an_unregistered_half_only_to_the_chest_it_pairs_with) {
+    // the report: two double chests in a row (701-702 and 703-704), church1 on 702 and church3 on
+    // 704. Opening the half at 703 overwrote church1, the chest next to it, not church3.
+    auto chest = [](const char* face) {
+        BlockProps p = BlockRegistry::get().props(Blocks::get().stone);
+        p.name = "minecraft:chest";
+        p.states = {{"minecraft:cardinal_direction", face}};
+        return BlockRegistry::get().add(p);
+    };
+    const StateId west = chest("west"), north = chest("north");
+    TestWorld world(1);
+    for (int z = 1; z <= 4; ++z) world.set(0, 1, z, west);  // facing west: halves side by side along z
+    const std::map<std::string, BlockPos> places{{"church1", {0, 1, 2}}, {"church3", {0, 1, 4}}};
+    BlockStateInterface bsi(world.snapshot());
+    auto partner = [&](BlockPos p) { return doubleChestPartner(bsi, p, places).value_or("none"); };
+    CHECK_MSG(partner({0, 1, 3}) == "church3", partner({0, 1, 3}));  // 703: pairs with 704, the free end
+    CHECK_MSG(partner({0, 1, 1}) == "church1", partner({0, 1, 1}));  // 701: its only neighbour, 702
+    // the same row facing north would sit along x, not z: no partner
+    TestWorld turned(1);
+    for (int z = 1; z <= 4; ++z) turned.set(0, 1, z, north);
+    BlockStateInterface bsi2(turned.snapshot());
+    CHECK(!doubleChestPartner(bsi2, {0, 1, 3}, places));
+    // three in a row, the middle one clicked: both ends are free, so it cannot tell
+    TestWorld three(1);
+    for (int z = 2; z <= 4; ++z) three.set(0, 1, z, west);
+    BlockStateInterface bsi3(three.snapshot());
+    CHECK(!doubleChestPartner(bsi3, {0, 1, 3}, places));
+}
+
+TEST(chest_memory_counts_double_chests_once_and_survives_a_reload) {
+    TestWorld world(1); test::TestPlayer player;
+    Baritone bot(player, [](const std::string&, bool) {}); bot.tick(world.snapshot());
+    auto& storage = bot.storage();
+    storage.addLocation("left", {0, 1, 0}); storage.addLocation("right", {0, 1, 1}); storage.addLocation("far", {5, 1, 5});
+    auto inventory = [](std::size_t size, int stone) {
+        std::vector<ContainerSlot> slots;
+        for (std::size_t i = 0; i < size; ++i) {
+            ContainerSlot slot{"container_items", static_cast<int>(i), false, {}};
+            if (i == 0 && stone) slot.stack = {"minecraft:stone", stone};
+            slots.push_back(slot);
+        }
+        return slots;
+    };
+    storage.record("left", inventory(54, 40));   // both halves of one double chest
+    storage.record("right", inventory(54, 40));
+    storage.record("far", inventory(27, 7));
+    CHECK(storage.takeContentsChanged() && !storage.takeContentsChanged());
+    CHECK(storage.stored({"left", "right", "far"}, "minecraft:stone") == 47);
+    CHECK(storage.stored({"right"}, "minecraft:stone") == 40);
+    storage.record("nowhere", inventory(27, 5));  // not registered: ignored
+    CHECK(storage.stored({"nowhere"}, "minecraft:stone") == 0);
+    const auto file = std::filesystem::temp_directory_path() / "bt_chest_memory_test.txt";
+    storage.saveContents(file);
+    Baritone again(player, [](const std::string&, bool) {}); again.tick(world.snapshot());
+    again.storage().addLocation("left", {0, 1, 0}); again.storage().addLocation("far", {5, 1, 5});
+    again.storage().loadContents(file);
+    CHECK(again.storage().stored({"left", "far"}, "minecraft:stone") == 47);
+    CHECK(!again.storage().observations().contains("right"));  // no longer registered
+    std::filesystem::remove(file);
+
+    // the same chest registered again under a new name: it knows the contents at once, an
+    // opening updates both names, and a list with both counts the chest once
+    again.storage().addLocation("church1", {0, 1, 0});
+    CHECK(again.storage().stored({"church1"}, "minecraft:stone") == 40);
+    again.storage().record("left", inventory(54, 12));
+    CHECK(again.storage().stored({"church1"}, "minecraft:stone") == 12);
+    again.storage().record("church1", inventory(54, 30));
+    CHECK(again.storage().stored({"left"}, "minecraft:stone") == 30);
+    CHECK(again.storage().stored({"left", "church1", "far"}, "minecraft:stone") == 37);
+    // registered before this was known, the file has only "left": loading shares it too
+    again.storage().saveContents(file);
+    Baritone third(player, [](const std::string&, bool) {}); third.tick(world.snapshot());
+    third.storage().addLocation("church2", {0, 1, 0}); third.storage().addLocation("left", {0, 1, 0});
+    std::filesystem::path only = std::filesystem::temp_directory_path() / "bt_chest_memory_test2.txt";
+    { std::ofstream out(only); out << "BARITONE_STORAGE_CONTENTS 1\n\"left\" 1 54 1 \"minecraft:stone\" 30\n"; }
+    third.storage().loadContents(only);
+    CHECK(third.storage().stored({"church2"}, "minecraft:stone") == 30);
+    std::filesystem::remove(file); std::filesystem::remove(only);
+}
+
+TEST(gather_checks_unseen_chests_first_and_counts_changes_live) {
+    SettingsGuard settings;
+    Settings::get().gatherStoreInventoryFirst = false;
+    TestWorld world(1); world.floor(0, Blocks::get().stone);
+    test::TestPlayer player;
+    for (int i = 0; i < 27; ++i) player.externalSlots.push_back({"container_items", i, false, {}});
+    player.externalSlots[0].stack = {"minecraft:dirt", 40};
+    std::vector<std::string> log;
+    Baritone bot(player, [&](const std::string& text, bool) { log.push_back(text); }); bot.tick(world.snapshot());
+    bot.storage().addLocation("chest", {1, 1, 0});
+    bot.gather().start({{"minecraft:dirt", 50}, {"minecraft:cobblestone", 10}}, {"chest"});
+    for (int i = 0; i < 200 && (bot.storage().isActive() || bot.gather().phaseName() != "Gathering"); ++i) {
+        bot.gather().onTick(false, true);
+        if (bot.storage().isActive()) bot.storage().onTick(false, true);
+    }
+    auto dirt = [&] { for (const auto& m : bot.gather().materials()) if (m.item == "minecraft:dirt") return bot.gather().collected(m); return uint64_t{0}; };
+    CHECK_MSG(dirt() == 40, std::format("dirt {}", dirt()));  // the unseen chest was opened and counted
+    // you put 10 more dirt in by hand: the memory updates and the dirt is done
+    std::vector<ContainerSlot> slots;
+    for (int i = 0; i < 27; ++i) slots.push_back({"container_items", i, false, {}});
+    slots[0].stack = {"minecraft:dirt", 50};
+    bot.storage().record("chest", slots);
+    CHECK(dirt() == 50);
+}
+
+TEST(gather_material_list_without_chests_counts_every_seen_chest) {
+    TestWorld world(1); test::TestPlayer player;
+    Baritone bot(player, [](const std::string&, bool) {}); bot.tick(world.snapshot());
+    bot.storage().addLocation("chest1", {1, 1, 0});
+    bot.storage().addLocation("chest2", {4, 1, 0});
+    std::vector<ContainerSlot> slots;
+    for (int i = 0; i < 27; ++i) slots.push_back({"container_items", i, false, {}});
+    slots[0].stack = {"minecraft:andesite", 64};
+    bot.storage().record("chest1", slots);
+    slots[0].stack = {"minecraft:andesite", 36};
+    bot.storage().record("chest2", slots);
+    bot.gather().plan({{"minecraft:andesite", 950}, {"minecraft:dirt", 5}}, {});  // #gather list full
+    const auto& andesite = bot.gather().materials().front();
+    CHECK(andesite.item == "minecraft:andesite" && bot.gather().collected(andesite) == 100 && andesite.inChest == 100);
+    // a scan afterwards shows up in the list straight away
+    slots[0].stack = {"minecraft:andesite", 64}; slots[1].stack = {"minecraft:andesite", 64};
+    bot.storage().record("chest2", slots);
+    CHECK(bot.gather().collected(andesite) == 192);
 }
 
 TEST(gather_deposits_materials_when_the_inventory_is_full_and_keeps_throwaway) {
@@ -3758,6 +4389,25 @@ TEST(grindstone_repair_combines_only_the_explicit_unenchanted_donor) {
     CHECK(player.repairRequests==1&&player.countItem(tool.name)==1&&player.inventory[0].damage==72&&!player.containerOpen());
 }
 
+TEST(production_takes_stored_ingredients_from_the_gather_chests_instead_of_remaking_them) {
+    TestWorld world(1); world.floor(0,Blocks::get().stone);
+    test::TestPlayer player;
+    Baritone bot(player,[](const std::string&,bool){}); bot.tick(world.snapshot());
+    RecipeBook book;
+    book.set({"minecraft:andesite_slab",6,{{{"minecraft:andesite"},3}}});
+    book.set({"minecraft:andesite",2,{{{"minecraft:diorite"},1},{{"minecraft:cobblestone"},1}}});
+    book.set({"minecraft:diorite",2,{{{"minecraft:cobblestone"},2},{{"minecraft:quartz"},2}}});
+    bot.storage().addLocation("chest1",{2,1,0}); bot.storage().addLocation("table",{4,1,0});
+    std::vector<ContainerSlot> slots;
+    for(int i=0;i<27;++i) slots.push_back({"container_items",i,false,{}});
+    slots[0].stack={"minecraft:andesite",64};
+    bot.storage().record("chest1",slots);
+    bot.produce().start(book,{4,1,0},"andesite_slab",6);
+    bot.produce().setSupplyChests({"chest1"});
+    for(int i=0;i<500 && !bot.logistics().isActive() && bot.produce().isActive();++i){bot.produce().onTick(false,true);std::this_thread::sleep_for(std::chrono::milliseconds(1));}
+    CHECK_MSG(bot.produce().isActive() && bot.logistics().isActive(), bot.produce().failure());  // fetching, not "no policy for quartz"
+}
+
 TEST(production_objective_gathers_replans_crafts_and_preserves_existing_output) {
     SettingsGuard guard; Settings::get().exploreForBlocks=true;
     TestWorld world(1); world.floor(0,Blocks::get().stone);
@@ -4078,6 +4728,32 @@ TEST(furnace_pool_loads_multiple_stations_before_collecting_and_returns_unused_f
     }
     CHECK_MSG(bot.workshop().succeeded(),bot.workshop().failure());CHECK(cooked && player.countItem("minecraft:iron_ingot")==32 && player.countItem("minecraft:raw_iron")==0 && player.countItem("minecraft:coal")==2);
     CHECK(!player.containerOpen());
+}
+
+TEST(furnace_pool_uses_and_leaves_fuel_already_in_the_furnace) {
+    TestWorld world(1);world.floor(0,Blocks::get().stone);test::TestPlayer player;
+    player.inventory[0]={"minecraft:raw_iron",8};player.inventory[0].stackKey="raw iron";
+    player.inventory[1]={"minecraft:coal",1};player.inventory[1].stackKey="coal";
+    player.workstationInventories[{1,1,0}]={{"input",0,false,{},25},{"fuel",0,false,{"minecraft:coal",26},24},{"output",0,false,{},26}};
+    player.workstationInventories[{1,1,0}][1].stack.stackKey="coal";
+    Baritone bot(player,[](const std::string&,bool){});bot.tick(world.snapshot());
+    bot.workshop().start({{1,1,0}},"raw_iron","iron_ingot",8,"coal",1);
+    bool cooked=false;
+    for(int tick=0;tick<1000 && bot.workshop().isActive();++tick) {
+        bot.workshop().onTick(false,true);
+        auto& slots=player.workstationInventories[{1,1,0}];
+        if(!cooked && slots[0].stack.count==8){cooked=true;slots[0].stack={};slots[1].stack.count=25;slots[2].stack={"minecraft:iron_ingot",8};}
+    }
+    CHECK_MSG(bot.workshop().succeeded(),bot.workshop().failure());
+    CHECK(cooked && player.countItem("minecraft:iron_ingot")==8 && player.countItem("minecraft:coal")==1);   // our coal unused
+    const BlockPos furnace{1,1,0};
+    CHECK(player.workstationInventories[furnace][1].stack.count==25);                                    // theirs left in place
+    // anything else in the fuel slot still refuses
+    player.inventory[0]={"minecraft:raw_iron",8};
+    player.workstationInventories[{1,1,0}]={{"input",0,false,{},25},{"fuel",0,false,{"minecraft:oak_log",4},24},{"output",0,false,{},26}};
+    bot.workshop().start({{1,1,0}},"raw_iron","iron_ingot",8,"coal",1);
+    for(int i=0;i<200 && bot.workshop().isActive();++i)bot.workshop().onTick(false,true);
+    CHECK(!bot.workshop().succeeded() && bot.workshop().failure().find("oak_log")!=std::string::npos);
 }
 
 TEST(furnace_pool_refuses_occupied_stations_and_never_retries_a_rejected_transfer) {

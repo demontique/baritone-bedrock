@@ -25,7 +25,7 @@ public:
     void save(const std::filesystem::path& file) const;
     void load(const std::filesystem::path& file);
     std::vector<SchematicWorkspace::PreviewCell> preview(const WorldSnapshot& world, BlockPos center,
-        const SchematicWorkspace& active, std::size_t limit = 512, bool includeMaterials = false) const;
+        const SchematicWorkspace& active, std::size_t limit = 512, bool includeMaterials = false, bool includeCorrect = false) const;
 private:
     std::map<std::string, Entry> entries_;
     uint64_t revision_ = 0;

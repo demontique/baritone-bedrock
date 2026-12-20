@@ -10,7 +10,11 @@ class LogisticsProcess : public Process {
 public:
     using Process::Process;
     void start(std::map<std::string, int> targets, std::string source = {}, std::string equip = {});
+    // ours: take from these registered containers only (nearest first)
+    void start(std::map<std::string, int> targets, const std::vector<std::string>& sources);
     void survey(std::string source = {});
+    // several registered containers, nearest first
+    void survey(const std::vector<std::string>& sources);
     bool isActive() override;
     bool isTemporary() const override { return true; }
     double priority() const override { return 3.5; }

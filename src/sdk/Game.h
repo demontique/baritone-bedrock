@@ -234,11 +234,16 @@ public:
         auto* c = tryGet<ActorDefinitionIdentifierComponent>();
         if (!c) return {};
         const auto& id = c->identifier;  // fullName is "minecraft:zombie<initEvent>"
-        if (id.nameSpace.size() > 128 || id.identifier.empty() || id.identifier.size() > 128 ||
-            (!id.nameSpace.empty() && !mem::isReadable(id.nameSpace.data(), id.nameSpace.size())) ||
-            !mem::isReadable(id.identifier.data(), id.identifier.size())) return {};
-        return (id.nameSpace.empty() ? "minecraft" : id.nameSpace) + ":" + id.identifier;
+        if (id.nameSpace.size() <= 128 && !id.identifier.empty() && id.identifier.size() <= 128 &&
+            (id.nameSpace.empty() || mem::isReadable(id.nameSpace.data(), id.nameSpace.size())) &&
+            mem::isReadable(id.identifier.data(), id.identifier.size()) && plainName(id.identifier))
+            return (id.nameSpace.empty() ? "minecraft" : id.nameSpace) + ":" + id.identifier;
+        // ours: the layout moved (1.26.71 leaves the fields above empty or unreadable). Find the
+        // "namespace:name" string in the component instead, so a later shift cannot break it again.
+        return scanIdentifier(c, sizeof(ActorDefinitionIdentifierComponent) + 0x40);
     }
+    static bool plainName(const std::string& text);
+    static std::string scanIdentifier(const void* component, std::size_t span);
 
     // Eye position for players; feet = aabb min y.
     Vec3 position() const { return stateVector()->pos; }

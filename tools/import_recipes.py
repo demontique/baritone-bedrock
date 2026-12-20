@@ -18,6 +18,12 @@ WOODS = ("oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "
 DEFAULT_TAGS = {
     "minecraft:planks": [f"minecraft:{wood}_planks" for wood in WOODS],
     "minecraft:stone_crafting_materials": ["minecraft:cobblestone", "minecraft:cobbled_deepslate", "minecraft:blackstone"],
+    "minecraft:stone_tool_materials": ["minecraft:cobblestone", "minecraft:cobbled_deepslate", "minecraft:blackstone"],
+    "minecraft:wooden_slabs": [f"minecraft:{wood}_slab" for wood in WOODS],
+    "minecraft:coals": ["minecraft:coal", "minecraft:charcoal"],
+    "minecraft:logs": [f"minecraft:{wood}_log" for wood in WOODS if wood not in ("crimson", "warped", "bamboo")],
+    "minecraft:wool": [f"minecraft:{color}_wool" for color in ("white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
+                                                           "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black")],
 }
 
 
@@ -68,6 +74,7 @@ LEGACY_FAMILIES = {
     "minecraft:prismarine": ["minecraft:prismarine", "minecraft:dark_prismarine", "minecraft:prismarine_bricks"],
     "minecraft:coal": ["minecraft:coal", "minecraft:charcoal"],
 }
+FACING_DATA_RESULTS = {"minecraft:piston", "minecraft:sticky_piston"}
 # "any variant" families whose first entry is not a stand-in for the others
 ANY_ONLY_DEFAULT = {"minecraft:stone", "minecraft:sandstone", "minecraft:red_sandstone", "minecraft:quartz_block",
                     "minecraft:prismarine", "minecraft:coal", "minecraft:stonebrick"}
@@ -88,7 +95,8 @@ def item_choices(spec, single=False):
         if not 0 <= data < len(family):
             raise ValueError("Unsupported ingredient metadata or descriptor")
         return (family[data],)
-    if data not in (None, 0, 32767):
+    # on these results data is only the placed block's facing, not a different item
+    if data not in (None, 0, 32767) and not (single and value in FACING_DATA_RESULTS):
         raise ValueError("Unsupported ingredient metadata or descriptor")
     return (value,)
 
@@ -209,12 +217,75 @@ def parse_recipe(document, tags):
     return output, output_count, sorted((count, choices) for choices, count in groups.items()), priority, "unlock" in recipe
 
 
+def parse_layout(document, tags):
+    """The grid layout of a recipe parse_recipe accepted: (width, height, keys, cells). keys are
+    ingredient alternatives; cells index them from 1 (0 = empty). Shapeless: height 0, one cell
+    per item."""
+    kind = "minecraft:recipe_shaped" if "minecraft:recipe_shaped" in document else "minecraft:recipe_shapeless"
+    recipe = document[kind]
+    keys, cells = [], []
+
+    def key_of(spec):
+        alternatives = ingredient(spec, tags)[1]
+        if alternatives not in keys:
+            keys.append(alternatives)
+        return keys.index(alternatives) + 1
+    if kind == "minecraft:recipe_shaped":
+        pattern, key = recipe["pattern"], recipe["key"]
+        symbols = {char: key_of(key[char]) for row in pattern for char in row if char != " "}
+        for row in pattern:
+            cells += [0 if char == " " else symbols[char] for char in row]
+        return len(pattern[0]), len(pattern), keys, cells
+    for entry in recipe["ingredients"]:
+        count, _ = ingredient(entry, tags)
+        cells += [key_of(entry)] * count
+    return len(cells), 0, keys, cells
+
+
+def preference(item):
+    """Common overworld variants first (oak, then the other overworld woods), so a plan that
+    has to gather picks what is easiest to find."""
+    name = item.split(":", 1)[-1]
+    if name.startswith("oak_") or name == "oak":
+        return 0
+    if any(name.startswith(w + "_") for w in WOOD6[1:]) or name.startswith(("mangrove_", "cherry_", "pale_oak_", "bamboo_")):
+        return 1
+    if name.startswith(("crimson_", "warped_")):
+        return 3
+    return 2
+
+
+def merge_variants(chosen, others):
+    """Recipes for the same output that differ in one ingredient only (a composter from any
+    wooden slab, a chest boat per wood...) become one recipe with that ingredient's choices."""
+    _, _, _, count, groups = chosen
+    merged_groups = [list(g) for g in groups]
+    changed = False
+    for other in others:
+        if other is chosen or other[3] != count or len(other[4]) != len(groups):
+            continue
+        mine = [g for g in merged_groups if tuple(g) not in other[4] and (g[0], tuple(g[1])) not in other[4]]
+        theirs = [g for g in other[4] if (g[0], tuple(g[1])) not in [(m[0], tuple(m[1])) for m in merged_groups]]
+        if len(mine) != 1 or len(theirs) != 1 or mine[0][0] != theirs[0][0]:
+            continue
+        union = list(dict.fromkeys([*mine[0][1], *theirs[0][1]]))
+        if len(union) > 16:
+            continue
+        mine[0][1] = tuple(union)
+        changed = True
+    if not changed:
+        return chosen
+    final = sorted((amount, tuple(sorted(alternatives, key=lambda item: (preference(item), alternatives.index(item)))))
+                   for amount, alternatives in merged_groups)
+    return (chosen[0], chosen[1], chosen[2], count, final)
+
+
 def import_directory(directory, tags=None):
     mapping = dict(DEFAULT_TAGS)
     if tags:
         for tag, choices in tags.items():
             mapping[identifier(tag)] = choices
-    selected, origins = {}, {}
+    selected, origins, candidates, documents = {}, {}, {}, {}
     report = {"imported_outputs": 0, "skipped": [], "alternative_recipes": [], "unlock_recipes": [], "source": str(directory.resolve())}
     packed = None
     if directory.is_file() and directory.suffix == ".brarchive":
@@ -237,7 +308,11 @@ def import_directory(directory, tags=None):
     for name, text in entries:
         try:
             output, count, groups, priority, unlock = parse_recipe(jsonc(text()), mapping)
+
+            document = jsonc(text())
             candidate = (priority, sum(g[0] for g in groups), name, count, groups)
+            candidates.setdefault(output, []).append(candidate)
+            documents[name] = document
             if output in selected:
                 report["alternative_recipes"].append({"output": output, "file": name, "policy": "one deterministic recipe per output: priority, ingredient count, path"})
             if output not in selected or candidate[:3] < selected[output][:3]:
@@ -247,6 +322,42 @@ def import_directory(directory, tags=None):
                 report["unlock_recipes"].append(name)
         except (OSError, ValueError, TypeError, KeyError, UnicodeDecodeError) as error:
             report["skipped"].append({"file": name, "reason": str(error)})
+    # Bedrock builds the crafting-table recipe for most stone slabs in code (3 blocks in a row ->
+    # 6 slabs); the packs only carry the stonecutter versions. Make the crafting recipe from those
+    # when the packs have none, with the block the slab is named after as the ingredient.
+    for name, text in entries:
+        if "stonecutter" not in name:
+            continue
+        try:
+            document = jsonc(text())
+            recipe = document.get("minecraft:recipe_shapeless") if isinstance(document, dict) else None
+            if not isinstance(recipe, dict) or recipe.get("tags") != ["stonecutter"]:
+                continue
+            result, ingredients = recipe.get("result"), recipe.get("ingredients")
+            if not isinstance(result, dict) or not isinstance(ingredients, list) or len(ingredients) != 1:
+                continue
+            output = item_choices(result, single=True)[0]
+            if not output.endswith("_slab") or output in selected:
+                continue
+            _, alternatives = ingredient(ingredients[0], mapping)
+            if len(alternatives) != 1:
+                continue
+            base, block = output[:-len("_slab")], alternatives[0]
+            if block not in (base, base + "s", base + "_block", base.replace("_brick", "_bricks"), base.replace("_tile", "_tiles")):
+                continue  # only the slab's own block (not e.g. stone bricks from stone)
+            synthetic = f"generated/{output.split(':', 1)[1]}_crafting.json"
+            documents[synthetic] = {"minecraft:recipe_shaped": {"description": {"identifier": output}, "tags": ["crafting_table"],
+                                    "pattern": ["###"], "key": {"#": {"item": block}}, "result": {"item": output, "count": 6}}}
+            selected[output] = (0, 3, synthetic, 6, [(3, alternatives)])
+            origins[output] = synthetic
+            report.setdefault("generated_slab_recipes", []).append(output)
+        except (OSError, ValueError, TypeError, KeyError, UnicodeDecodeError):
+            continue
+    for output, chosen in list(selected.items()):
+        merged = merge_variants(chosen, candidates.get(output, []))
+        if merged is not chosen:
+            selected[output] = merged
+            report.setdefault("merged_variants", []).append(output)
     if not selected or len(selected) > MAX_OUTPUTS:
         raise ValueError(f"Expected 1..{MAX_OUTPUTS} supported output recipes")
     lines = ["BARITONE_RECIPES 1"]
@@ -256,6 +367,25 @@ def import_directory(directory, tags=None):
         for amount, alternatives in groups:
             fields += [str(amount), str(len(alternatives)), *(quote(item) for item in alternatives)]
         lines.append(" ".join(fields))
+    # the same recipes' grid layouts, for crafting without the game's recipe book
+    grid_lines = ["BARITONE_GRIDS 1"]
+    for output, (_, _, name, count, groups) in sorted(selected.items()):
+        try:
+            width, height, keys, cells = parse_layout(documents[name], mapping)
+        except (KeyError, ValueError, TypeError):
+            continue
+        # a merged recipe accepts every variant: widen each key to its merged group
+        widened = []
+        for alternatives in keys:
+            group = next((g for _, g in groups if alternatives[0] in g), alternatives)
+            widened.append(group)
+        fields = [quote(output), str(count), str(width), str(height), str(len(widened))]
+        for alternatives in widened:
+            fields += [str(len(alternatives)), *(quote(item) for item in alternatives)]
+        fields += [str(cell) for cell in cells]
+        grid_lines.append(" ".join(fields))
+    report["grid_catalog"] = "\n".join(grid_lines) + "\n"
+    report["grid_recipes"] = len(grid_lines) - 1
     report["imported_outputs"] = len(selected)
     report["selected_recipes"] = origins
     report["limits"] = "Planning descriptions only. Alternative recipes use one selected variant; dependency cycles are refused by the planner. Unlocks and server recipes are checked during native crafting."
@@ -271,7 +401,8 @@ def main():
     if not args.directory.is_dir() and not (args.directory.is_file() and args.directory.suffix == ".brarchive"):
         parser.error("Choose a local recipes directory or recipes.brarchive matching your game/behavior pack")
     report_path = args.output.with_suffix(args.output.suffix + ".report.json")
-    if args.output.exists() or report_path.exists():
+    grid_path = args.output.with_name("recipe_grids.txt")
+    if args.output.exists() or report_path.exists() or grid_path.exists():
         parser.error("Choose new output/report paths; existing files are preserved")
     try:
         tags = json.loads(args.tags.read_text(encoding="utf-8-sig")) if args.tags else None
@@ -281,11 +412,13 @@ def main():
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with args.output.open("x", encoding="utf-8", newline="\n") as file:
             file.write(catalog)
+        with grid_path.open("x", encoding="utf-8", newline="\n") as file:
+            file.write(report.pop("grid_catalog"))
         with report_path.open("x", encoding="utf-8") as file:
             json.dump(report, file, indent=2)
     except (OSError, ValueError) as error:
         parser.error(str(error))
-    print(f"Imported {report['imported_outputs']} outputs; skipped {len(report['skipped'])} files. Report: {report_path}")
+    print(f"Imported {report['imported_outputs']} outputs ({report['grid_recipes']} grid layouts in {grid_path.name}); skipped {len(report['skipped'])} files. Report: {report_path}")
     print(f'In Minecraft: #recipe import "{args.output.resolve()}"')
 
 
